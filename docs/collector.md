@@ -151,7 +151,7 @@ Finché il tempo è attivo, ogni pagina `https://www.google.com/search*` o `http
 
 Allo scadere smette di salvare. Se Chrome è aperto, mostra una notifica e, sulla scheda Google corrente, la riga `lnpush: time's up. Click to restart the 30-min countdown.` Un clic fa ripartire i 30 minuti.
 
-`POST /api/collect/extension` con `Authorization: Bearer <chiave>` riceve `{ "company", "profiles": [{ "url", "name", "title" }] }`. Inserisce in `contacts` con `ON CONFLICT (linkedin_url) DO NOTHING` e risponde `{ "added", "duplicates" }`. I duplicati non vengono reinseriti. La route è la stessa di prima: `GET` elenca ancora le aziende `pending`, `POST` con `{ "action": "done", "company", "pages" }` segna ancora l’azienda, e un profilo il cui nome o titolo dice `ex-`, `former` o `previously` non viene inserito. L’estensione non chiama più `GET` né `done`.
+`POST /api/collect/extension` con `Authorization: Bearer <chiave>` riceve `{ "company", "profiles": [{ "url", "name", "title" }] }`. Inserisce in `contacts` con `ON CONFLICT (linkedin_url) DO NOTHING` e risponde `{ "added", "duplicates" }`. I duplicati non vengono reinseriti. Se il contatto c’è già e `role` è vuoto, o è solo il nome dell’azienda, quel ruolo viene aggiornato e il resto della riga resta com’è. La route è la stessa di prima: `GET` elenca ancora le aziende `pending`, `POST` con `{ "action": "done", "company", "pages" }` segna ancora l’azienda, e un profilo il cui nome o titolo dice `ex-`, `former` o `previously` non viene inserito. L’estensione non chiama più `GET` né `done`.
 
 Gli header CORS ci sono solo su questa route, e solo se l’origine è `chrome-extension://` seguito dall’id dell’estensione.
 

@@ -19,7 +19,7 @@ import {
 const ACME = '11111111-1111-4111-8111-111111111111'
 const BETA = '22222222-2222-4222-8222-222222222222'
 
-type Call = { table: string; op: string; payload?: unknown; options?: unknown }
+type Call = { table: string; op: string; payload?: unknown; options?: unknown; eq?: Record<string, unknown> }
 
 function extensionRequest(token?: string) {
   return new Request('https://lnpush.vercel.app/api/collect/extension', {
@@ -35,14 +35,19 @@ function mockSupabase(options: {
   updateError?: { message: string; code?: string } | null
   inserted?: { id: string }[]
   upsertError?: { message: string; code?: string } | null
+  contacts?: { id: string; linkedin_url: string; role: string | null; company: string }[]
 }) {
   const calls: Call[] = []
   const supabase = {
     from(table: string) {
-      const state: { op: string; payload?: unknown; options?: unknown } = { op: 'select' }
+      const state: { op: string; payload?: unknown; options?: unknown; eq?: Record<string, unknown> } = { op: 'select' }
       const chain = {
         select: () => chain,
-        eq: () => chain,
+        eq: (column: string, value: unknown) => {
+          state.eq = { ...state.eq, [column]: value }
+          return chain
+        },
+        in: () => chain,
         order: () => chain,
         update: (payload: unknown) => {
           state.op = 'update'
@@ -66,18 +71,20 @@ function mockSupabase(options: {
           onFulfilled: (value: { data: unknown; error: { message: string; code?: string } | null }) => unknown,
           onRejected?: (reason: unknown) => unknown,
         ) => {
-          calls.push({ table, op: state.op, payload: state.payload, options: state.options })
+          calls.push({ table, op: state.op, payload: state.payload, options: state.options, eq: state.eq })
           const inserted =
             options.inserted ??
             (Array.isArray(state.payload) ? state.payload.map((_, index) => ({ id: `id-${index}` })) : [])
           const result =
             table === 'team_members'
               ? { data: options.members ?? [], error: options.memberError ?? null }
-              : state.op === 'upsert'
-                ? { data: options.upsertError ? null : inserted, error: options.upsertError ?? null }
-                : state.op === 'update'
-                  ? { data: null, error: options.updateError ?? null }
-                  : { data: null, error: null }
+              : table === 'contacts' && state.op === 'select'
+                ? { data: options.contacts ?? null, error: null }
+                : state.op === 'upsert'
+                  ? { data: options.upsertError ? null : inserted, error: options.upsertError ?? null }
+                  : state.op === 'update'
+                    ? { data: null, error: options.updateError ?? null }
+                    : { data: null, error: null }
           return Promise.resolve(result).then(onFulfilled, onRejected)
         },
       }
@@ -211,6 +218,27 @@ describe('extension save', () => {
     expect(extensionProfileIsFormer('Ada', 'Former engineer')).toBe(true)
     expect(extensionProfileIsFormer('Ada', 'Previously director')).toBe(true)
     expect(extensionProfileIsFormer('Ada', 'Expert at Acme')).toBe(false)
+  })
+
+  it('replaces an empty role or a role that is only the company', async () => {
+    const { supabase, calls } = mockSupabase({
+      inserted: [],
+      contacts: [
+        { id: 'ada', linkedin_url: 'https://www.linkedin.com/in/ada-lovelace', role: 'acme', company: 'Acme' },
+        { id: 'grace', linkedin_url: 'https://www.linkedin.com/in/grace-hopper', role: '   ', company: 'Acme' },
+        { id: 'alan', linkedin_url: 'https://www.linkedin.com/in/alan-turing', role: 'Mathematician', company: 'Acme' },
+      ],
+    })
+    const saved = await saveExtensionProfiles(supabase, 'Acme', [
+      { url: 'https://www.linkedin.com/in/ada-lovelace', name: 'Ada', title: 'Engineer' },
+      { url: 'https://www.linkedin.com/in/grace-hopper', name: 'Grace', title: 'Director' },
+      { url: 'https://www.linkedin.com/in/alan-turing', name: 'Alan', title: 'Scientist' },
+    ])
+    expect(saved).toEqual({ ok: true, added: 0, duplicates: 3 })
+    expect(calls.filter((call) => call.op === 'update')).toEqual([
+      { table: 'contacts', op: 'update', payload: { role: 'Engineer' }, options: undefined, eq: { id: 'ada' } },
+      { table: 'contacts', op: 'update', payload: { role: 'Director' }, options: undefined, eq: { id: 'grace' } },
+    ])
   })
 })
 

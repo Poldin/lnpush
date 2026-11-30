@@ -7,6 +7,7 @@ import { parseLinkedInTitle } from '../lib/collector.ts'
 import { linkedInProfileFromHref } from '../lib/googlePaste.ts'
 import { classicCollectSource } from '../scripts/extension-collect-classic.mjs'
 import {
+  chooseRole,
   collectProfiles,
   companyFromGoogleQuery,
   isLinkedInPeopleQuery,
@@ -92,9 +93,56 @@ describe('extension profile parser', () => {
         },
       ]),
     ).toEqual([
-      { url: 'https://www.linkedin.com/in/ada-lovelace', name: 'Ada Lovelace', title: 'Engineer' },
-      { url: 'https://www.linkedin.com/in/grace-hopper', name: 'Grace Hopper', title: 'Former Admiral' },
-      { url: 'https://www.linkedin.com/in/alan-turing', name: 'Alan Turing', title: 'Mathematician' },
+      { url: 'https://www.linkedin.com/in/ada-lovelace', name: 'Ada Lovelace', title: 'Engineer', snippet: 'Engineer at Acme' },
+      { url: 'https://www.linkedin.com/in/grace-hopper', name: 'Grace Hopper', title: 'Former Admiral', snippet: 'Previously at Acme' },
+      { url: 'https://www.linkedin.com/in/alan-turing', name: 'Alan Turing', title: 'Mathematician', snippet: 'Bletchley' },
+    ])
+  })
+
+  it('takes the job title from the headline, or from the snippet when the headline is only the company', () => {
+    expect(chooseRole('Procurement Director - GKN', '', 'GKN')).toBe('Procurement Director')
+    expect(chooseRole('Procurement Director - GKN', '', 'GKN Automotive')).toBe('Procurement Director')
+
+    expect(
+      collectProfiles(
+        [
+          {
+            href: 'https://www.linkedin.com/in/nxp-person',
+            title: 'Ada Lovelace - NXP Semiconductors | LinkedIn',
+            snippet:
+              'Director Product Management Secure Edge Identification at NXP Semiconductors · Director, Head of ...',
+          },
+          {
+            href: 'https://www.linkedin.com/in/gkn-person',
+            title: 'Grace Hopper - GKN Automotive',
+            snippet: 'Procurement Director at GKN Automotive · Procurement and Logistics ...',
+          },
+        ],
+        'NXP Semiconductors',
+      )[0],
+    ).toMatchObject({
+      name: 'Ada Lovelace',
+      title: 'Director Product Management Secure Edge Identification at NXP Semiconductors',
+    })
+
+    expect(
+      collectProfiles(
+        [
+          {
+            href: 'https://www.linkedin.com/in/gkn-person',
+            title: 'Grace Hopper - GKN Automotive',
+            snippet: 'Procurement Director at GKN Automotive · Procurement and Logistics ...',
+          },
+        ],
+        'GKN Automotive',
+      ),
+    ).toEqual([
+      {
+        url: 'https://www.linkedin.com/in/gkn-person',
+        name: 'Grace Hopper',
+        title: 'Procurement Director at GKN Automotive',
+        snippet: 'Procurement Director at GKN Automotive · Procurement and Logistics ...',
+      },
     ])
   })
 })

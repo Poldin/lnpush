@@ -105,9 +105,11 @@ function parseSave(record: Record<string, unknown>): ReturnType<typeof parseExte
     if (profile.url.length > 2_000) return { ok: false, error: 'Profile url is too long.' }
     if (profile.name !== undefined && typeof profile.name !== 'string') return { ok: false, error: 'Profile name must be a string.' }
     if (profile.title !== undefined && typeof profile.title !== 'string') return { ok: false, error: 'Profile title must be a string.' }
+    if (profile.snippet !== undefined && typeof profile.snippet !== 'string') return { ok: false, error: 'Profile snippet must be a string.' }
     const name = typeof profile.name === 'string' ? profile.name : ''
     const title = typeof profile.title === 'string' ? profile.title : ''
-    if (name.length > 300 || title.length > 500) return { ok: false, error: 'Profile text is too long.' }
+    const snippet = typeof profile.snippet === 'string' ? profile.snippet : ''
+    if (name.length > 300 || title.length > 500 || snippet.length > 2_000) return { ok: false, error: 'Profile text is too long.' }
     profiles.push({ url: profile.url, name, title })
   }
   return { ok: true, kind: 'save', company, profiles }
@@ -198,7 +200,7 @@ export async function saveExtensionProfiles(
     drafts.push({
       company: companyName,
       full_name: clipText(profile.name, 200) ?? contactName(null, url),
-      role: clipText(profile.title, 300),
+      role: roleText(profile.title),
       linkedin_url: url,
       active: true,
     })
@@ -212,7 +214,52 @@ export async function saveExtensionProfiles(
     .select('id')
   if (error) return { ok: false, error: 'Could not save the contacts.', status: 500 }
   if (!Array.isArray(data)) return { ok: false, error: 'Could not save the contacts.', status: 500 }
+
+  const repaired = await repairPlaceholderRoles(supabase, companyName, drafts)
+  if (!repaired.ok) return repaired
   return { ok: true, added: data.length, duplicates: duplicates + drafts.length - data.length }
+}
+
+async function repairPlaceholderRoles(
+  supabase: SupabaseClient,
+  companyName: string,
+  drafts: ContactInsert[],
+): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
+  const byUrl = new Map(drafts.map((draft) => [draft.linkedin_url, draft]))
+  const listed = await supabase.from('contacts').select('id, linkedin_url, role, company').in('linkedin_url', [...byUrl.keys()])
+  if (listed.error) return { ok: false, error: 'Could not save the contacts.', status: 500 }
+  const rows = Array.isArray(listed.data) ? listed.data : []
+  for (const row of rows) {
+    if (!row || typeof row.id !== 'string' || typeof row.linkedin_url !== 'string') continue
+    const draft = byUrl.get(row.linkedin_url)
+    if (!draft?.role) continue
+    const current = typeof row.role === 'string' ? row.role : ''
+    const storedCompany = typeof row.company === 'string' ? row.company : ''
+    if (!roleIsPlaceholder(current, storedCompany, companyName)) continue
+    if (roleIsPlaceholder(draft.role, storedCompany, companyName)) continue
+    if (sameText(draft.role, current)) continue
+    const updated = await supabase.from('contacts').update({ role: draft.role }).eq('id', row.id)
+    if (updated.error) return { ok: false, error: 'Could not save the contacts.', status: 500 }
+  }
+  return { ok: true }
+}
+
+function roleText(value: string): string | null {
+  const text = cleanText(value)
+  if (!text) return null
+  return text.length <= 120 ? text : text.slice(0, 120).trim()
+}
+
+function roleIsPlaceholder(role: string, contactCompany: string, savedCompany: string): boolean {
+  const value = cleanText(role)
+  if (!value) return true
+  return sameText(value, contactCompany) || sameText(value, savedCompany)
+}
+
+function sameText(left: string, right: string): boolean {
+  const a = cleanText(left).toLocaleLowerCase('en')
+  const b = cleanText(right).toLocaleLowerCase('en')
+  return Boolean(a) && a === b
 }
 
 export async function listPendingCompanies(supabase: SupabaseClient): Promise<PendingCompanies> {

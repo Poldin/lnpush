@@ -16,22 +16,35 @@
     return /site:\s*linkedin\.com\/in(?=$|[/?\s"'])/i.test(String(query ?? ''))
   }
   
-  function collectProfiles(hits) {
+  const ROLE_LIMIT = 120
+  const ROLE_KEYWORD = /\b(?:director|manager|engineer|head|lead|vp|chief|specialist|buyer|procurement|developer|architect)\b|r&d/i
+  
+  function collectProfiles(hits, company) {
     const profiles = new Map()
     for (const hit of hits ?? []) {
       const title = typeof hit?.title === 'string' ? hit.title : ''
+      const snippet = typeof hit?.snippet === 'string' ? hit.snippet : ''
       const url = normalizeProfileHref(typeof hit?.href === 'string' ? hit.href : '')
       if (!url) continue
       const parsed = parseResultTitle(title)
+      const role = chooseRole(parsed.headline, snippet, company)
+      const text = cleanText(snippet).slice(0, 500)
       const existing = profiles.get(url)
       if (!existing) {
-        profiles.set(url, { url, name: parsed.fullName, title: parsed.headline })
+        profiles.set(url, { url, name: parsed.fullName, title: role, snippet: text })
         continue
       }
       if (!existing.name && parsed.fullName) existing.name = parsed.fullName
-      if (!existing.title && parsed.headline) existing.title = parsed.headline
+      if (!existing.title && role) existing.title = role
+      if (!existing.snippet && text) existing.snippet = text
     }
     return [...profiles.values()]
+  }
+  
+  function chooseRole(headline, snippet, company) {
+    const fromTitle = roleFromHeadline(headline, company)
+    const picked = fromTitle || roleFromSnippet(snippet) || cleanText(headline)
+    return clipRole(picked)
   }
   
   function parseResultTitle(title) {
@@ -51,6 +64,40 @@
     const unwrapped = unwrapGoogleRedirect(href)
     if (!unwrapped) return null
     return profileUrlFromAbsolute(unwrapped)
+  }
+  
+  function roleFromHeadline(headline, company) {
+    const text = cleanText(headline)
+    if (!text) return ''
+    const parts = text
+      .split(/\s+(?:[-–—]|[|])\s+/)
+      .map((part) => cleanText(part))
+      .filter(Boolean)
+    if (parts.length === 0) return ''
+    const kept = parts.filter((part) => !sameCompany(part, company))
+    if (kept.length === 0) return ''
+    if (kept.length === parts.length) return text
+    return kept.join(' - ')
+  }
+  
+  function roleFromSnippet(snippet) {
+    const first = cleanText(String(snippet ?? '').split(/\s*[·•]\s*/)[0] ?? '')
+    if (!first) return ''
+    if (/\sat\s/i.test(first) || ROLE_KEYWORD.test(first)) return first
+    return ''
+  }
+  
+  function sameCompany(part, company) {
+    const left = cleanText(part).toLowerCase()
+    const right = cleanText(company).toLowerCase()
+    if (!left || !right) return false
+    return left === right || right.startsWith(`${left} `) || left.startsWith(`${right} `)
+  }
+  
+  function clipRole(value) {
+    const text = cleanText(value)
+    if (!text) return ''
+    return text.length <= ROLE_LIMIT ? text : text.slice(0, ROLE_LIMIT).trim()
   }
   
   function cleanText(value) {

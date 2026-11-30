@@ -39,7 +39,8 @@ function scrapeHits() {
     const href = anchor.getAttribute('href') || ''
     if (!mightBeProfile(href)) continue
     const card = cardOf(anchor)
-    hits.push({ href, title: titleOf(card, anchor) })
+    const title = titleOf(card, anchor)
+    hits.push({ href, title, snippet: snippetOf(card, title) })
   }
   return hits
 }
@@ -76,6 +77,35 @@ function titleOf(card, anchor) {
   return clean(heading?.innerText || anchor.innerText || '')
 }
 
+function snippetOf(card, title) {
+  const headingLines = new Set(
+    (card.querySelector('h3')?.innerText || title || '')
+      .split('\n')
+      .map((line) => clean(line))
+      .filter(Boolean),
+  )
+  if (title) headingLines.add(title)
+  const lines = (card.innerText || '')
+    .split('\n')
+    .map((line) => clean(line))
+    .filter((line) => line && !headingLines.has(line) && !isChromeLine(line))
+  return lines.join(' ').slice(0, 500)
+}
+
+function isChromeLine(line) {
+  if (/^https?:\/\//i.test(line)) return true
+  if (isBreadcrumb(line)) return true
+  if (/^linkedin\s*[·•∙|]\s+\S/i.test(line)) return true
+  if (/^(?:about\s+)?[\d,.]+\+?\s*[km]?\s+followers\b/i.test(line)) return true
+  return false
+}
+
+function isBreadcrumb(line) {
+  if (!/(?:^|\s)(?:[a-z0-9-]+\.)?linkedin\.com\b/i.test(line)) return false
+  if (/[›»>]/.test(line)) return true
+  return /^[\w.-]*linkedin\.com(?:\/\S*)?$/i.test(line)
+}
+
 function clean(value) {
   return value.replace(/\s+/g, ' ').trim()
 }
@@ -96,7 +126,7 @@ async function collectAndSend() {
   }
 
   const batchKey = pageKey
-  const fresh = collectProfiles(scrapeHits()).filter((profile) => !sent.has(profile.url))
+  const fresh = collectProfiles(scrapeHits(), company).filter((profile) => !sent.has(profile.url))
   if (fresh.length === 0) return
   for (const profile of fresh) sent.add(profile.url)
 
