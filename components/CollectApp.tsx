@@ -72,6 +72,7 @@ export function CollectApp({
   const [pages, setPages] = useState(DEFAULT_GOOGLE_PAGES)
   const [pagesDraft, setPagesDraft] = useState(String(DEFAULT_GOOGLE_PAGES))
   const [popupBlocked, setPopupBlocked] = useState(false)
+  const [profileCountRefreshing, setProfileCountRefreshing] = useState(false)
   const pasteChain = useRef(Promise.resolve())
   const removing = useRef(new Set<string>())
   const pasteRef = useRef<HTMLTextAreaElement>(null)
@@ -293,6 +294,27 @@ export function CollectApp({
       setQueueMessage(error instanceof Error ? error.message : 'Could not rename the company.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function refreshActiveProfileCount() {
+    if (!active || profileCountRefreshing) return
+    setProfileCountRefreshing(true)
+    try {
+      const response = await fetch(`/api/collect/profiles?companyId=${encodeURIComponent(active.id)}`)
+      const data = (await response.json()) as { profiles?: number; error?: string }
+      if (!response.ok) {
+        setQueueMessage(data.error ?? 'Could not refresh the profile count.')
+        return
+      }
+      const profiles = data.profiles ?? 0
+      setCompanies((current) =>
+        current.map((company) => (company.id === active.id ? { ...company, profiles } : company)),
+      )
+    } catch {
+      setQueueMessage('Could not refresh the profile count.')
+    } finally {
+      setProfileCountRefreshing(false)
     }
   }
 
@@ -552,10 +574,22 @@ export function CollectApp({
                   autoComplete="organization"
                   spellCheck
                 />
-                <p className="collect-note">
-                  {active.profiles} {active.profiles === 1 ? 'profile' : 'profiles'} collected
-                  {active.status === 'done' ? ' · done' : ''}
-                </p>
+                <div className="collect-profile-meta">
+                  <p className="collect-note">
+                    {active.profiles} {active.profiles === 1 ? 'profile' : 'profiles'} collected
+                    {active.status === 'done' ? ' · done' : ''}
+                  </p>
+                  <button
+                    type="button"
+                    className="collect-icon-btn"
+                    aria-label="Refresh profile count"
+                    title="Refresh profile count"
+                    disabled={profileCountRefreshing}
+                    onClick={() => void refreshActiveProfileCount()}
+                  >
+                    <CollectReloadIcon className={profileCountRefreshing ? 'collect-spin' : undefined} />
+                  </button>
+                </div>
                 <div className="collect-pages">
                   <label htmlFor="google-pages">Pages</label>
                   <div className="collect-stepper" role="group" aria-label="Google result pages">
@@ -759,4 +793,15 @@ function writeOpened(opened: Set<string>) {
 
 function companyNameKey(name: string): string {
   return cleanText(name).toLocaleLowerCase('en')
+}
+
+function CollectReloadIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08a5.99 5.99 0 0 1-5.65 4c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"
+      />
+    </svg>
+  )
 }

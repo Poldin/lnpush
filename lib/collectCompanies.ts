@@ -205,6 +205,30 @@ export async function reopenCompany(supabase: SupabaseClient, id: string): Promi
   }
 }
 
+export type ProfileCountResult = { ok: true; profiles: number } | { ok: false; error: string; status: number }
+
+export async function countProfilesForCompany(supabase: SupabaseClient, companyId: string): Promise<ProfileCountResult> {
+  try {
+    const { data, error } = await supabase.from('collector_companies').select('name').eq('id', companyId).maybeSingle()
+    if (error) throw new Error(explainDbError(error))
+    const name = cleanText(data?.name ?? '')
+    if (!data?.id || !name) return { ok: false, error: 'Company not found.', status: 404 }
+    const { count, error: countError } = await supabase
+      .from('contacts')
+      .select('id', { count: 'exact', head: true })
+      .eq('active', true)
+      .ilike('company', name)
+    if (countError) throw new Error(explainDbError(countError))
+    return { ok: true, profiles: count ?? 0 }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'Could not count profiles.',
+      status: 500,
+    }
+  }
+}
+
 export async function renameCompany(supabase: SupabaseClient, id: string, name: string): Promise<QueueResult> {
   const cleaned = cleanText(name)
   if (!cleaned) return { ok: false, error: 'Company name is required.', status: 400 }
