@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "lnpush collect",
+  "version": "1.0.0",
+  "description": "Save LinkedIn profiles from Google results into lnpush contacts.",
+  "minimum_chrome_version": "114",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": [
+    "https://lnpush.vercel.app/*",
+    "http://localhost:3000/*",
+    "http://127.0.0.1:3000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "lnpush collect"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": ["https://www.google.com/search*"],
+      "js": ["content.js"],
+      "type": "module",
+      "run_at": "document_idle"
+    }
+  ]
+}

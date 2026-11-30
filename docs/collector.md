@@ -22,9 +22,10 @@ Da aggiungere, tutte solo lato server (mai nel browser):
 
 | Nome | Uso |
 | --- | --- |
-| `CRON_SECRET` | Token degli endpoint `/api/collect/*`. Lo stesso valore va in `LNPUSH_TOKEN` sul PC. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Il collector scrive i candidati. Non è la chiave publishable. |
+| `CRON_SECRET` | Token dello script e di `/api/collect/next`, `ingest`, `run`, `preview`. Lo stesso valore va in `LNPUSH_TOKEN` sul PC. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Il collector e l’estensione scrivono sul database. Non è la chiave publishable. |
 | `BRAVE_SEARCH_API_KEY` | Opzionale. Senza questa chiave il pulsante **Collect all** non compare. |
+| `EXTENSION_API_KEY` | Chiave dell’estensione Chrome. Solo server. Si incolla una volta nelle opzioni dell’estensione. |
 
 `CRON_SECRET` non è ancora configurato.
 
@@ -141,6 +142,18 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" \
 curl -sS -H "Authorization: Bearer $CRON_SECRET" \
   "https://lnpush.vercel.app/api/collect/preview?company=Acme&limit=60&save=true"
 ```
+
+## Estensione Chrome
+
+La cartella `extension` è un’estensione Manifest V3. Sulla pagina dei risultati di `google.com` raccoglie i link `linkedin.com/in/` (anche quelli dentro `/url?q=…`), li normalizza come l’incolla di `/collect`, e tiene un risultato solo se titolo o snippet citano l’azienda. Scarta `ex-`, `former` e `previously`.
+
+`POST /api/collect/extension` con `Authorization: Bearer <chiave>` riceve `{ "company", "profiles": [{ "url", "name", "title" }] }`. Inserisce in `contacts` con `ON CONFLICT (linkedin_url) DO NOTHING` e risponde `{ "added", "duplicates" }`. `GET` elenca le aziende `pending`. `POST` con `{ "action": "done", "company", "pages" }` segna l’azienda e restituisce le pagine Google della successiva: `site:linkedin.com/in "<Azienda>"`, lo stesso schema di `/collect`.
+
+Gli header CORS ci sono solo su questa route, e solo se l’origine è `chrome-extension://` seguito dall’id dell’estensione.
+
+La chiave è `EXTENSION_API_KEY`, solo sul server. La stessa stringa si incolla nelle opzioni dell’estensione. Non va nel codice.
+
+Come caricarla da Chrome è nel README.
 
 ## Raccolta in pagina
 

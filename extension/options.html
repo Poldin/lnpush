@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>lnpush collect options</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="options">
+    <main>
+      <h1>lnpush collect</h1>
+      <p class="hint">The key stays in this browser. It is checked on the server against <code>EXTENSION_API_KEY</code>, or against your row in <code>team_members</code>.</p>
+      <form id="form">
+        <label>
+          API address
+          <input id="base" type="url" required placeholder="https://lnpush.vercel.app" />
+        </label>
+        <label>
+          API key
+          <input id="key" type="password" autocomplete="off" required />
+        </label>
+        <button type="submit">Save</button>
+      </form>
+      <p id="status" class="hint" role="status"></p>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

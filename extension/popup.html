@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>lnpush collect</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body>
+    <p id="page" class="hint">Open a Google results page.</p>
+    <button id="done" type="button">Mark company done & open next</button>
+    <p id="status" class="hint" role="status"></p>
+    <label>
+      Company when the query has no quotes
+      <select id="company"></select>
+    </label>
+    <label>
+      Pages
+      <input id="pages" type="number" min="1" max="10" value="5" />
+    </label>
+    <label class="check">
+      <input id="auto" type="checkbox" />
+      Save automatically when the results load
+    </label>
+    <button id="options" class="link" type="button">API key</button>
+    <script src="popup.js"></script>
+  </body>
+</html>
