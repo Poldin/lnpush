@@ -114,6 +114,7 @@ export type HomeView = {
   memberName: string
   cards: CardView[]
   companies: string[]
+  companyProfiles: Record<string, number>
   openedContactIds: string[]
   hotCompany?: string | null
   contactLabels: Record<string, ContactLabel>

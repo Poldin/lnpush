@@ -139,22 +139,81 @@ export function sortListCards<T extends { id: string; company: string; clickTime
   cards: T[],
   args: { memberId: string; date: string; now: Date; hotCompany: string | null },
 ): T[] {
-  return [...cards].sort((left, right) => {
-    const leftBucket = bucketOf(left, args)
-    const rightBucket = bucketOf(right, args)
-    if (leftBucket !== rightBucket) return leftBucket - rightBucket
-    return assignmentRank(args.date, args.memberId, left.id) - assignmentRank(args.date, args.memberId, right.id)
-  })
+  const bands = new Map<number, T[]>()
+  for (const card of cards) {
+    const band = bandOf(card, args)
+    const group = bands.get(band)
+    if (group) group.push(card)
+    else bands.set(band, [card])
+  }
+  const ordered: T[] = []
+  for (const band of [...bands.keys()].sort((left, right) => left - right)) {
+    ordered.push(...interleaveBand(bands.get(band) ?? [], args))
+  }
+  return ordered
 }
 
-function bucketOf(
-  card: { id: string; company: string; clickTimes?: string[]; hot?: boolean; refresh?: boolean },
-  args: { now: Date; hotCompany: string | null },
+function bandOf(
+  card: { clickTimes?: string[]; refresh?: boolean },
+  args: { now: Date },
 ): number {
-  const hot = card.hot ?? (Boolean(args.hotCompany) && card.company.trim() === args.hotCompany)
   const cooled = isCooled(card.clickTimes ?? [], args.now)
   const refresh = card.refresh === true
-  return (cooled ? 4 : 0) + (refresh ? 2 : 0) + (hot ? 0 : 1)
+  return (cooled ? 2 : 0) + (refresh ? 1 : 0)
+}
+
+function interleaveBand<T extends { id: string; company: string }>(
+  cards: T[],
+  args: { memberId: string; date: string; hotCompany: string | null },
+): T[] {
+  const byCompany = new Map<string, T[]>()
+  for (const card of cards) {
+    const name = card.company.trim()
+    const group = byCompany.get(name)
+    if (group) group.push(card)
+    else byCompany.set(name, [card])
+  }
+  const queues = [...byCompany.entries()].map(([name, group]) => {
+    group.sort((left, right) => compareRank(args.date, args.memberId, left.id, right.id))
+    return { name, group }
+  })
+  const hotName = args.hotCompany?.trim() ?? ''
+  const ordered: T[] = []
+  for (;;) {
+    const active = queues.filter((queue) => queue.group.length > 0)
+    if (active.length === 0) return ordered
+    active.sort((left, right) => compareCompanies(args.date, args.memberId, hotName, left, right))
+    for (const queue of active) {
+      const next = queue.group.shift()
+      if (next) ordered.push(next)
+    }
+  }
+}
+
+function compareRank(date: string, memberId: string, leftId: string, rightId: string): number {
+  const byRank = assignmentRank(date, memberId, leftId) - assignmentRank(date, memberId, rightId)
+  if (byRank !== 0) return byRank
+  if (leftId < rightId) return -1
+  if (leftId > rightId) return 1
+  return 0
+}
+
+function compareCompanies(
+  date: string,
+  memberId: string,
+  hotName: string,
+  left: { name: string; group: { id: string }[] },
+  right: { name: string; group: { id: string }[] },
+): number {
+  const leftHot = left.name === hotName
+  const rightHot = right.name === hotName
+  if (leftHot !== rightHot) return leftHot ? -1 : 1
+  const leftHead = left.group[0]
+  const rightHead = right.group[0]
+  if (!leftHead || !rightHead) return left.name.localeCompare(right.name, 'it')
+  const byRank = assignmentRank(date, memberId, leftHead.id) - assignmentRank(date, memberId, rightHead.id)
+  if (byRank !== 0) return byRank
+  return left.name.localeCompare(right.name, 'it')
 }
 
 function pickAutomatic(companies: CompanyScore[], lastHot: Map<string, string>): string | null {
