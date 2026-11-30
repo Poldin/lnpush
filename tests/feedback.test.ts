@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseClickId, parseFeedbackNote, parseFeedbackRating } from '../lib/feedback'
+import { applyQuickNote, parseClickId, parseFeedbackNote, parseFeedbackRating, topFeedbackNotes } from '../lib/feedback'
 
 describe('visit feedback', () => {
   it('accepts only the three ratings', () => {
@@ -19,6 +19,46 @@ describe('visit feedback', () => {
     expect(parseFeedbackNote('')).toBeNull()
     expect(parseFeedbackNote(null)).toBeNull()
     expect(parseFeedbackNote(undefined)).toBeNull()
+  })
+
+  it('ranks notes by how often they appear, then by the latest use', () => {
+    expect(
+      topFeedbackNotes([
+        { note: '  Ciao  ', createdAt: '2026-11-01T00:00:00Z' },
+        { note: 'ciao', createdAt: '2026-11-02T00:00:00Z' },
+        { note: 'Dopo', createdAt: '2026-11-03T00:00:00Z' },
+        { note: 'dopo', createdAt: '2026-11-04T00:00:00Z' },
+        { note: 'Dopo', createdAt: '2026-11-05T00:00:00Z' },
+        { note: 'unica', createdAt: '2026-11-06T00:00:00Z' },
+        { note: '   ', createdAt: '2026-11-07T00:00:00Z' },
+        { note: null, createdAt: '2026-11-08T00:00:00Z' },
+      ]),
+    ).toEqual(['Dopo', 'ciao', 'unica'])
+  })
+
+  it('breaks a frequency tie with the most recent note and keeps at most three', () => {
+    expect(
+      topFeedbackNotes([
+        { note: 'older', createdAt: '2026-11-01T00:00:00Z' },
+        { note: 'newer', createdAt: '2026-11-02T00:00:00Z' },
+      ]),
+    ).toEqual(['newer', 'older'])
+    expect(
+      topFeedbackNotes([
+        { note: 'a', createdAt: '2026-11-01T00:00:00Z' },
+        { note: 'b', createdAt: '2026-11-02T00:00:00Z' },
+        { note: 'c', createdAt: '2026-11-03T00:00:00Z' },
+        { note: 'd', createdAt: '2026-11-04T00:00:00Z' },
+      ]),
+    ).toEqual(['d', 'c', 'b'])
+  })
+
+  it('replaces an empty note and appends a chip to an existing one', () => {
+    expect(applyQuickNote('', 'Ciao')).toBe('Ciao')
+    expect(applyQuickNote('   ', 'Ciao')).toBe('Ciao')
+    expect(applyQuickNote('Ciao', 'dopo')).toBe('Ciao, dopo')
+    expect(applyQuickNote('Ciao ', 'dopo')).toBe('Ciao, dopo')
+    expect(applyQuickNote('Ciao', '   ')).toBe('Ciao')
   })
 
   it('reads a clicks id as a positive safe integer', () => {
