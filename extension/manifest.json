@@ -24,9 +24,8 @@
   "options_page": "options.html",
   "content_scripts": [
     {
-      "matches": ["https://www.google.com/search*"],
-      "js": ["content.js"],
-      "type": "module",
+      "matches": ["https://www.google.com/search*", "https://www.google.it/search*"],
+      "js": ["collect.classic.js", "content.js"],
       "run_at": "document_idle"
     }
   ]

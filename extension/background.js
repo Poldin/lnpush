@@ -180,12 +180,19 @@ async function showBanner() {
     return
   }
   const tab = tabs[0]
-  if (!tab?.id || typeof tab.url !== 'string' || !tab.url.startsWith('https://www.google.com/search')) return
+  if (!tab?.id || !isGoogleResults(tab.url)) return
   try {
     await chrome.tabs.sendMessage(tab.id, { type: 'expired' })
   } catch {
     // That results tab was opened before this extension loaded.
   }
+}
+
+function isGoogleResults(url) {
+  return (
+    typeof url === 'string' &&
+    (url.startsWith('https://www.google.com/search') || url.startsWith('https://www.google.it/search'))
+  )
 }
 
 async function readUntil() {

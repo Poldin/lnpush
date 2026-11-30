@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+
 import { describe, expect, it } from 'vitest'
 
 import { parseLinkedInTitle } from '../lib/collector.ts'
 import { linkedInProfileFromHref } from '../lib/googlePaste.ts'
+import { classicCollectSource } from '../scripts/extension-collect-classic.mjs'
 import {
   collectProfiles,
   companyFromGoogleQuery,
@@ -92,5 +96,24 @@ describe('extension profile parser', () => {
       { url: 'https://www.linkedin.com/in/grace-hopper', name: 'Grace Hopper', title: 'Former Admiral' },
       { url: 'https://www.linkedin.com/in/alan-turing', name: 'Alan Turing', title: 'Mathematician' },
     ])
+  })
+})
+
+describe('classic content script', () => {
+  it('is collect.js without import or export, on self.lnpushCollect', () => {
+    const source = readFileSync(new URL('../extension/collect.js', import.meta.url), 'utf8')
+    const classic = readFileSync(new URL('../extension/collect.classic.js', import.meta.url), 'utf8')
+    expect(classic).toBe(classicCollectSource(source))
+    expect(classic).not.toMatch(/\b(?:import|export)\b/)
+
+    const sandbox = { self: {}, URL }
+    vm.createContext(sandbox)
+    vm.runInContext(classic, sandbox)
+    expect(sandbox.self.lnpushCollect.companyFromGoogleQuery('site:linkedin.com/in "GKN Automotive"')).toBe(
+      'GKN Automotive',
+    )
+    expect(sandbox.self.lnpushCollect.normalizeProfileHref('https://de.linkedin.com/in/Klaus-M%C3%BCller/')).toBe(
+      normalizeProfileHref('https://de.linkedin.com/in/Klaus-M%C3%BCller/'),
+    )
   })
 })

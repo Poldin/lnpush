@@ -1,5 +1,6 @@
 // URL normalization matches linkedInProfileFromHref in lib/googlePaste.ts.
 // tests/extensionParity.test.js locks the two together.
+// The content script loads extension/collect.classic.js, built from this file.
 
 export function companyFromGoogleQuery(query) {
   const match = /"([^"]+)"/.exec(String(query ?? ''))

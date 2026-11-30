@@ -1,4 +1,4 @@
-import { collectProfiles, companyFromGoogleQuery, isLinkedInPeopleQuery } from './collect.js'
+const { collectProfiles, companyFromGoogleQuery, isLinkedInPeopleQuery } = self.lnpushCollect
 
 const HOST_ID = 'lnpush-collect-root'
 const BATCH = 100
