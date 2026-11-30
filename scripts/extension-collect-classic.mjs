@@ -22,11 +22,19 @@ export function classicCollectSource(moduleSource) {
 // Regenerate with: node scripts/extension-collect-classic.mjs
 
 `
-  const footer = `self.lnpushCollect = {
-${NAMES.map((name) => `  ${name},`).join('\n')}
-}
+  const inner = body.replace(/^\uFEFF/, '').replace(/\s*$/, '')
+  const indented = inner
+    .split('\n')
+    .map((line) => (line ? `  ${line}` : line))
+    .join('\n')
+  const exposed = NAMES.map((name) => `    ${name},`).join('\n')
+  return `${header}((() => {
+${indented}
+  self.lnpushCollect = {
+${exposed}
+  }
+})())
 `
-  return header + body.replace(/^\uFEFF/, '') + (body.endsWith('\n') ? '' : '\n') + footer
 }
 
 const here = dirname(fileURLToPath(import.meta.url))

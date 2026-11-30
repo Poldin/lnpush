@@ -109,6 +109,9 @@ describe('classic content script', () => {
     const sandbox = { self: {}, URL }
     vm.createContext(sandbox)
     vm.runInContext(classic, sandbox)
+    expect(sandbox.collectProfiles).toBeUndefined()
+    expect(sandbox.companyFromGoogleQuery).toBeUndefined()
+    expect(sandbox.isLinkedInPeopleQuery).toBeUndefined()
     expect(sandbox.self.lnpushCollect.companyFromGoogleQuery('site:linkedin.com/in "GKN Automotive"')).toBe(
       'GKN Automotive',
     )

@@ -1,3 +1,4 @@
+(() => {
 const { collectProfiles, companyFromGoogleQuery, isLinkedInPeopleQuery } = self.lnpushCollect
 
 const HOST_ID = 'lnpush-collect-root'
@@ -270,3 +271,4 @@ observer.observe(document.documentElement, { childList: true, subtree: true })
 void loadSession().then(() => {
   if (sessionActive()) schedule()
 })
+})()
