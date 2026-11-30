@@ -1821,3 +1821,191 @@ input:focus-visible,
     font-size: 32px;
   }
 }
+
+.feedback-dialog {
+  display: none;
+  position: fixed;
+  inset: 0;
+  flex-direction: column;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  background: #16161a;
+  color: #f4f4f5;
+  color-scheme: dark;
+}
+
+.feedback-dialog[open] {
+  display: flex;
+}
+
+.feedback-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100%;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.feedback-dialog::backdrop {
+  background: rgb(0 0 0 / 0.62);
+}
+
+.feedback-dialog:focus {
+  outline: none;
+}
+
+.feedback-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.feedback-title {
+  margin: 0;
+  font-family: var(--font-display), Georgia, 'Iowan Old Style', serif;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 600;
+}
+
+.feedback-close {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  margin: -6px -6px 0 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.feedback-close:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.feedback-who {
+  margin: 8px 0 0;
+  color: #d4d4d8;
+  font-size: 16px;
+}
+
+.feedback-ratings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.feedback-rating {
+  width: 100%;
+  min-height: 72px;
+  padding: 16px 18px;
+  border: 1px solid #3a3a40;
+  border-radius: 16px;
+  background: #0e0e10;
+  color: #fff;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.feedback-rating.on {
+  background: #fff;
+  color: #111;
+  border-color: #fff;
+}
+
+.feedback-rating:disabled {
+  cursor: default;
+}
+
+.feedback-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.feedback-note textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 12px 14px;
+  border: 1px solid #3a3a40;
+  border-radius: 14px;
+  background: #0e0e10;
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  resize: vertical;
+}
+
+.feedback-note textarea::placeholder {
+  color: #c4c4c8;
+}
+
+.feedback-error {
+  margin: 12px 0 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.feedback-saved {
+  margin: 28px 0 8px;
+  font-family: var(--font-display), Georgia, 'Iowan Old Style', serif;
+  font-size: 28px;
+  font-weight: 600;
+}
+
+.feedback-dialog .feedback-save {
+  justify-content: center;
+  margin-top: 16px;
+  background: #fff;
+  color: #111;
+  border-color: #fff;
+  text-align: center;
+}
+
+.feedback-dialog .feedback-save:disabled {
+  opacity: 0.4;
+}
+
+.feedback-dialog .feedback-close:focus-visible,
+.feedback-dialog .feedback-rating:focus-visible,
+.feedback-dialog .feedback-save:focus-visible,
+.feedback-dialog textarea:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+@media (min-width: 840px) {
+  .feedback-dialog {
+    width: min(440px, calc(100vw - 48px));
+    height: fit-content;
+    max-height: min(90dvh, 760px);
+    margin: auto;
+    border-radius: 18px;
+  }
+
+  .feedback-panel {
+    min-height: 0;
+    padding: 20px;
+  }
+}

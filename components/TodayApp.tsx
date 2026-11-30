@@ -18,12 +18,44 @@ import { todayIso } from '../lib/dates'
 import { DAILY_GOAL, dailyGoal, dailyGoalLine } from '../lib/goal'
 import { openingChart, smoothCurve, type ChartRange } from '../lib/openingChart'
 import { sortListCards } from '../lib/listOrder'
+import { parseClickId, type FeedbackRating } from '../lib/feedback'
 import { createBrowserSupabase } from '../lib/supabase/browser'
 import { gestureCountsAsTap, nextTabFromSwipe } from '../lib/swipe'
 import { tabQuery, type AppTab } from '../lib/tabs'
 import { applyOpening, toOpening } from '../lib/usage'
 import type { BoardPeriod } from '../lib/leaderboard'
 import type { CardView, ContactLabel, HomeView, UsageCounts, UsageView } from '../lib/types'
+
+const FEEDBACK_CHOICES: { value: FeedbackRating; label: string }[] = [
+  { value: 'naa', label: 'Naaa 🫥' },
+  { value: 'buono', label: 'Buono 👍' },
+  { value: 'figata', label: 'Figata 🔥🔥🔥' },
+]
+
+type VisitFeedbackState = {
+  contactId: string
+  contactName: string
+  rating: FeedbackRating | null
+  note: string
+  phase: 'form' | 'saving' | 'saved'
+  error: string
+}
+
+async function recordOpening(contactId: string): Promise<number | null> {
+  try {
+    const response = await fetch('/api/clicks', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ contactId }),
+      keepalive: true,
+    })
+    if (!response.ok) return null
+    const data = (await response.json()) as { id?: unknown }
+    return parseClickId(data.id)
+  } catch {
+    return null
+  }
+}
 
 export function TodayApp({
   memberId,
@@ -62,6 +94,12 @@ export function TodayApp({
   labelsRef.current = elenco?.contactLabels ?? {}
   const [passkey, setPasskey] = useState<'hidden' | 'offer' | 'ready' | 'done'>('hidden')
   const [passkeyMessage, setPasskeyMessage] = useState('')
+  const [feedback, setFeedback] = useState<VisitFeedbackState | null>(null)
+  const feedbackRef = useRef<VisitFeedbackState | null>(null)
+  feedbackRef.current = feedback
+  const openingRequest = useRef<Promise<number | null>>(Promise.resolve(null))
+  const feedbackGeneration = useRef(0)
+  const feedbackCloseTimer = useRef<number | null>(null)
 
   useEffect(() => {
     const checkDay = () => {
@@ -222,6 +260,7 @@ export function TodayApp({
   useEffect(() => {
     return () => {
       if (armTimer.current) window.clearTimeout(armTimer.current)
+      if (feedbackCloseTimer.current) window.clearTimeout(feedbackCloseTimer.current)
     }
   }, [])
 
@@ -280,15 +319,65 @@ function confirmOpen(card: CardView) {
       company: card.company,
       linkedinUrl: card.linkedinUrl,
     })
-    const body = new Blob([JSON.stringify({ contactId: card.id })], { type: 'application/json' })
-    const sent = navigator.sendBeacon?.('/api/clicks', body) ?? false
-    if (!sent) {
-      void fetch('/api/clicks', {
+    const request = recordOpening(card.id)
+    openingRequest.current = request
+    if (feedbackCloseTimer.current) {
+      window.clearTimeout(feedbackCloseTimer.current)
+      feedbackCloseTimer.current = null
+    }
+    feedbackGeneration.current += 1
+    setFeedback({
+      contactId: card.id,
+      contactName: card.name,
+      rating: null,
+      note: '',
+      phase: 'form',
+      error: '',
+    })
+  }
+
+  function dismissFeedback() {
+    if (feedbackRef.current?.phase === 'saving') return
+    if (feedbackCloseTimer.current) {
+      window.clearTimeout(feedbackCloseTimer.current)
+      feedbackCloseTimer.current = null
+    }
+    feedbackGeneration.current += 1
+    setFeedback(null)
+  }
+
+  async function saveFeedback() {
+    const current = feedbackRef.current
+    if (!current || current.phase !== 'form' || !current.rating) return
+    const generation = feedbackGeneration.current
+    const rating = current.rating
+    const note = current.note
+    const contactId = current.contactId
+    setFeedback({ ...current, phase: 'saving', error: '' })
+    const clickId = await Promise.race([
+      openingRequest.current,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 5000)),
+    ])
+    if (feedbackGeneration.current !== generation) return
+    try {
+      const response = await fetch('/api/feedback', {
         method: 'POST',
-        body: JSON.stringify({ contactId: card.id }),
         headers: { 'content-type': 'application/json' },
-        keepalive: true,
+        body: JSON.stringify({ contactId, clickId, rating, note }),
       })
+      if (feedbackGeneration.current !== generation) return
+      if (!response.ok) {
+        setFeedback((value) => (value ? { ...value, phase: 'form', error: 'Non salvato. Riprova.' } : value))
+        return
+      }
+      setFeedback((value) => (value ? { ...value, phase: 'saved', error: '' } : value))
+      feedbackCloseTimer.current = window.setTimeout(() => {
+        if (feedbackGeneration.current !== generation) return
+        setFeedback(null)
+      }, 900)
+    } catch {
+      if (feedbackGeneration.current !== generation) return
+      setFeedback((value) => (value ? { ...value, phase: 'form', error: 'Non salvato. Riprova.' } : value))
     }
   }
 
@@ -515,6 +604,22 @@ function confirmOpen(card: CardView) {
           ) : null}
         </section>
       ) : null}
+      <VisitFeedbackDialog
+        open={feedback !== null}
+        contactName={feedback?.contactName ?? ''}
+        rating={feedback?.rating ?? null}
+        note={feedback?.note ?? ''}
+        phase={feedback?.phase ?? 'form'}
+        error={feedback?.error ?? ''}
+        onRating={(rating) => {
+          setFeedback((current) => (current && current.phase === 'form' ? { ...current, rating } : current))
+        }}
+        onNote={(note) => {
+          setFeedback((current) => (current && current.phase === 'form' ? { ...current, note } : current))
+        }}
+        onSave={() => void saveFeedback()}
+        onDismiss={dismissFeedback}
+      />
     </main>
   )
 }
@@ -1096,6 +1201,114 @@ function ElencoSkeleton() {
         </article>
       ))}
     </div>
+  )
+}
+
+function VisitFeedbackDialog({
+  open,
+  contactName,
+  rating,
+  note,
+  phase,
+  error,
+  onRating,
+  onNote,
+  onSave,
+  onDismiss,
+}: {
+  open: boolean
+  contactName: string
+  rating: FeedbackRating | null
+  note: string
+  phase: VisitFeedbackState['phase']
+  error: string
+  onRating: (rating: FeedbackRating) => void
+  onNote: (note: string) => void
+  onSave: () => void
+  onDismiss: () => void
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const ignoreClose = useRef(false)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (open && !dialog.open) dialog.showModal()
+    if (!open && dialog.open) dialog.close()
+    return () => {
+      if (!dialog.open) return
+      ignoreClose.current = true
+      dialog.close()
+    }
+  }, [open])
+
+  return (
+    <dialog
+      className="feedback-dialog"
+      ref={dialogRef}
+      tabIndex={-1}
+      aria-labelledby="feedback-title"
+      onCancel={(event) => {
+        if (phase === 'saving') event.preventDefault()
+      }}
+      onClose={() => {
+        if (ignoreClose.current) {
+          ignoreClose.current = false
+          return
+        }
+        onDismiss()
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget || phase === 'saving') return
+        onDismiss()
+      }}
+    >
+      <div className="feedback-panel">
+        <div className="feedback-head">
+          <h2 className="feedback-title" id="feedback-title">
+            Com'è questo profilo?
+          </h2>
+          <button className="feedback-close" type="button" aria-label="Chiudi" onClick={onDismiss} disabled={phase === 'saving'}>
+            ×
+          </button>
+        </div>
+        {contactName ? <p className="feedback-who">{contactName}</p> : null}
+        {phase === 'saved' ? (
+          <p className="feedback-saved" role="status">
+            Salvato.
+          </p>
+        ) : (
+          <>
+            <div className="feedback-ratings" role="group" aria-label="Valutazione">
+              {FEEDBACK_CHOICES.map((choice) => (
+                <button
+                  key={choice.value}
+                  className={rating === choice.value ? 'feedback-rating on' : 'feedback-rating'}
+                  type="button"
+                  aria-pressed={rating === choice.value}
+                  disabled={phase === 'saving'}
+                  onClick={() => onRating(choice.value)}
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+            <label className="feedback-note">
+              Note (opzionale)
+              <textarea value={note} rows={3} disabled={phase === 'saving'} onChange={(event) => onNote(event.target.value)} />
+            </label>
+            {error ? (
+              <p className="feedback-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+            <button className="primary feedback-save" type="button" onClick={onSave} disabled={rating === null || phase !== 'form'}>
+              {phase === 'saving' ? 'Salvo…' : 'Salva'}
+            </button>
+          </>
+        )}
+      </div>
+    </dialog>
   )
 }
 

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 
+import { parseClickId } from '../../../lib/feedback'
 import { createServerSupabase } from '../../../lib/supabase/server'
 import { loadRoster, memberForUser } from '../../../lib/supabase/team'
 import { loadConfigFile } from '../../../lib/data'
@@ -25,7 +26,12 @@ export async function POST(request: Request) {
   const member = memberForUser(roster.teamRows, data.user)
   if (!member) return NextResponse.json({ error: 'This email is not on the team.' }, { status: 403 })
 
-  const { error } = await supabase.from('clicks').insert({ team_member_id: member.id, contact_id: contactId })
+  const { data: inserted, error } = await supabase
+    .from('clicks')
+    .insert({ team_member_id: member.id, contact_id: contactId })
+    .select('id')
+    .single()
   if (error) return NextResponse.json({ error: 'Could not save the opening.' }, { status: 400 })
-  return NextResponse.json({ ok: true })
+  const id = parseClickId(inserted?.id)
+  return NextResponse.json(id == null ? { ok: true } : { ok: true, id })
 }
