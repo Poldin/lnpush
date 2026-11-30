@@ -27,6 +27,10 @@ export function withHotCompanyFirst(companies: string[], hot: string | null | un
   return [hot, ...companies.slice(0, index), ...companies.slice(index + 1)]
 }
 
+export function companyOptionLabel(company: string, profiles: number | undefined): string {
+  return typeof profiles === 'number' && Number.isFinite(profiles) ? `${company} (${profiles})` : company
+}
+
 export function companyFilterLabel(filter: CompanyFilter): string {
   if (filter.mode === 'all') return 'All companies'
   if (filter.mode === 'none' || filter.picked.length === 0) return 'No companies'

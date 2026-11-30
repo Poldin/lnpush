@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   companyFilterLabel,
   companyFilterParams,
+  companyOptionLabel,
   readCompanyFilter,
   selectAllState,
   toggleCompanyInFilter,
@@ -36,6 +37,11 @@ describe('company filter', () => {
     expect(restored).toEqual({ mode: 'pick', picked: ['Alfa', 'Beta'] })
     expect(toggleVisibleInFilter(restored, all, all)).toEqual({ mode: 'all', picked: [] })
     expect(companyFilterParams(restored)).toEqual(['Alfa', 'Beta'])
+  })
+
+  it('shows the profile total beside the company name', () => {
+    expect(companyOptionLabel('CISSOID', 226)).toBe('CISSOID (226)')
+    expect(companyOptionLabel('Alfa', undefined)).toBe('Alfa')
   })
 
   it('lists the hot company first and leaves the other names in place', () => {

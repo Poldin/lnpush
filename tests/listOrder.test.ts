@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { assignmentRank } from '../lib/hash'
 import {
   HOT_EPOCH,
   REFRESH_AFTER_MS,
@@ -7,6 +8,7 @@ import {
   companyScores,
   isCooled,
   resolveHotCompany,
+  sortListCards,
   weekStartFromIsoDate,
   type CompanyScore,
   type ListContact,
@@ -76,6 +78,130 @@ describe('48 hour cooling', () => {
     expect(buildMemberList([contact('edge', 'Other')], [{ memberId: 'paolo', contactId: 'edge', clickedAt: old }], 'paolo', '2026-11-25', new Date(exactly.getTime() - 1), null)).toHaveLength(0)
   })
 })
+
+describe('round robin inside a band', () => {
+  const fresh = [
+    contact('hot-1', 'Hot'),
+    contact('hot-2', 'Hot'),
+    contact('alfa-1', 'Alfa'),
+    contact('alfa-2', 'Alfa'),
+    contact('beta-1', 'Beta'),
+    contact('beta-2', 'Beta'),
+    contact('cis-1', 'Cis'),
+    contact('cis-2', 'Cis'),
+  ]
+
+  it('interleaves several companies and lets the hot company lead each fresh round', () => {
+    const list = buildMemberList(fresh, [], 'paolo', '2026-11-25', now, 'Hot')
+    const ids = list.map((item) => item.id)
+    expect(ids).toEqual(expectedInterleave(fresh, 'paolo', '2026-11-25', 'Hot'))
+    expect(ids[0]).toMatch(/^hot-/)
+    expect(companyAt(fresh, ids[1])).not.toBe('Hot')
+    expect(ids[4]).toMatch(/^hot-/)
+    const heads = ['Alfa', 'Beta', 'Cis'].map((company) => {
+      const id = rankOrder(
+        fresh.filter((item) => item.company === company).map((item) => item.id),
+        'paolo',
+        '2026-11-25',
+      )[0]
+      return { company, id: id ?? '' }
+    })
+    heads.sort(
+      (left, right) =>
+        assignmentRank('2026-11-25', 'paolo', left.id) - assignmentRank('2026-11-25', 'paolo', right.id) ||
+        left.company.localeCompare(right.company, 'it'),
+    )
+    expect(ids.slice(1, 4)).toEqual(heads.map((item) => item.id))
+    for (let index = 1; index < ids.length; index += 1) {
+      expect(companyAt(fresh, ids[index])).not.toBe(companyAt(fresh, ids[index - 1]))
+    }
+    const args = { memberId: 'paolo', date: '2026-11-25', now, hotCompany: 'Hot' as string | null }
+    expect(sortListCards([...list].reverse(), args).map((item) => item.id)).toEqual(ids)
+  })
+
+  it('keeps one company in assignment rank order', () => {
+    const only = fresh.filter((item) => item.company === 'Alfa')
+    const ids = buildMemberList(only, [], 'paolo', '2026-11-25', now, 'Hot').map((item) => item.id)
+    expect(ids).toEqual(rankOrder(['alfa-1', 'alfa-2'], 'paolo', '2026-11-25'))
+  })
+
+  it('interleaves a filtered subset the same way as a list that only contains it', () => {
+    const all = buildMemberList(fresh, [], 'paolo', '2026-11-25', now, 'Hot')
+    const subset = buildMemberList(
+      fresh.filter((item) => item.company !== 'Hot'),
+      [],
+      'paolo',
+      '2026-11-25',
+      now,
+      'Hot',
+    )
+    expect(all.filter((item) => item.company !== 'Hot').map((item) => item.id)).toEqual(subset.map((item) => item.id))
+  })
+
+  it('keeps hide, refresh, and cooled behind the fresh round robin', () => {
+    const contacts = [
+      ...fresh.filter((item) => item.company === 'Hot' || item.company === 'Alfa'),
+      contact('hot-r', 'Hot'),
+      contact('alfa-r', 'Alfa'),
+      contact('hot-c', 'Hot'),
+      contact('alfa-c', 'Alfa'),
+      contact('secret', 'Alfa'),
+    ]
+    const old = '2026-11-15T11:00:00Z'
+    const clicks = [
+      { memberId: 'paolo', contactId: 'hot-r', clickedAt: old },
+      { memberId: 'paolo', contactId: 'alfa-r', clickedAt: old },
+      { memberId: 'andrea', contactId: 'hot-c', clickedAt: '2026-11-25T08:00:00Z' },
+      { memberId: 'm3', contactId: 'hot-c', clickedAt: '2026-11-25T08:30:00Z' },
+      { memberId: 'andrea', contactId: 'alfa-c', clickedAt: '2026-11-25T09:00:00Z' },
+      { memberId: 'm3', contactId: 'alfa-c', clickedAt: '2026-11-25T09:30:00Z' },
+      { memberId: 'paolo', contactId: 'secret', clickedAt: '2026-11-20T12:00:00Z' },
+    ]
+    const ids = buildMemberList(contacts, clicks, 'paolo', '2026-11-25', now, 'Hot').map((item) => item.id)
+    expect(new Set(ids.slice(0, 4))).toEqual(new Set(['hot-1', 'hot-2', 'alfa-1', 'alfa-2']))
+    expect(ids[0]).toMatch(/^hot-/)
+    expect(ids[2]).toMatch(/^hot-/)
+    expect(ids.slice(4)).toEqual(['hot-r', 'alfa-r', 'hot-c', 'alfa-c'])
+    expect(ids).not.toContain('secret')
+  })
+})
+
+function companyAt(contacts: ListContact[], id: string | undefined): string {
+  return contacts.find((item) => item.id === id)?.company ?? ''
+}
+
+function rankOrder(ids: string[], memberId: string, date: string): string[] {
+  return [...ids].sort((left, right) => assignmentRank(date, memberId, left) - assignmentRank(date, memberId, right) || (left < right ? -1 : left > right ? 1 : 0))
+}
+
+function expectedInterleave(contacts: ListContact[], memberId: string, date: string, hot: string | null): string[] {
+  const byCompany = new Map<string, string[]>()
+  for (const item of contacts) {
+    const name = item.company.trim()
+    const ids = byCompany.get(name) ?? []
+    ids.push(item.id)
+    byCompany.set(name, ids)
+  }
+  const queues = [...byCompany.entries()].map(([name, ids]) => ({ name, ids: rankOrder(ids, memberId, date) }))
+  const hotName = hot?.trim() ?? ''
+  const ordered: string[] = []
+  for (;;) {
+    const active = queues.filter((queue) => queue.ids.length > 0)
+    if (active.length === 0) return ordered
+    active.sort((left, right) => {
+      const leftHot = left.name === hotName
+      const rightHot = right.name === hotName
+      if (leftHot !== rightHot) return leftHot ? -1 : 1
+      const byRank = assignmentRank(date, memberId, left.ids[0] ?? '') - assignmentRank(date, memberId, right.ids[0] ?? '')
+      if (byRank !== 0) return byRank
+      return left.name.localeCompare(right.name, 'it')
+    })
+    for (const queue of active) {
+      const next = queue.ids.shift()
+      if (next) ordered.push(next)
+    }
+  }
+}
 
 describe('hot company of the week', () => {
   const companies: CompanyScore[] = [

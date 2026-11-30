@@ -1,10 +1,58 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 
 import { contactIsTechnical } from '../classify'
+import { ELENCO_DEPTH, cleanCompanyName } from '../elenco'
+import { COOL_WINDOW_MS } from '../listOrder'
 import { normalizeLinkedInUrl } from '../linkedin'
 import { teamBoards, type TeamClick } from '../leaderboard'
 import { ownCounts, ownOpenings, type UsageClick } from '../usage'
 import type { Contact, TeamMember, UsageView } from '../types'
+
+const PAGE = 1000
+
+type PageError = { message?: string } | null
+
+async function pageAll<T>(
+  load: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: PageError }>,
+): Promise<{ rows: T[]; error: PageError }> {
+  const rows: T[] = []
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await load(from, from + PAGE - 1)
+    if (error) return { rows, error }
+    const batch = data ?? []
+    rows.push(...batch)
+    if (batch.length < PAGE) return { rows, error: null }
+  }
+}
+
+function tidy(value: string | null | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim()
+}
+
+type ContactRow = {
+  id: string | null
+  company: string | null
+  full_name: string | null
+  role: string | null
+  contact_group: string | null
+  linkedin_url: string | null
+}
+
+function mapContact(row: ContactRow, technicalPattern: string): Contact | null {
+  const linkedinUrl = normalizeLinkedInUrl(row.linkedin_url ?? '')
+  const name = tidy(row.full_name)
+  if (!linkedinUrl || !name || !row.id) return null
+  const group = tidy(row.contact_group)
+  return {
+    id: row.id,
+    name,
+    role: tidy(row.role),
+    company: cleanCompanyName(row.company ?? ''),
+    group,
+    linkedinUrl,
+    technical: contactIsTechnical(group, '', technicalPattern),
+  }
+}
 
 export type TeamRow = {
   id: string
@@ -36,33 +84,28 @@ export async function loadActiveTeam(supabase: SupabaseClient): Promise<TeamRow[
 
 export async function loadRoster(supabase: SupabaseClient, technicalPattern: string) {
   const [contactsResult, teamResult, clicksResult] = await Promise.all([
-    supabase
-      .from('contacts')
-      .select('id, company, full_name, role, contact_group, linkedin_url')
-      .eq('active', true)
-      .not('linkedin_url', 'is', null),
+    pageAll<ContactRow>((from, to) =>
+      supabase
+        .from('contacts')
+        .select('id, company, full_name, role, contact_group, linkedin_url')
+        .eq('active', true)
+        .not('linkedin_url', 'is', null)
+        .order('id')
+        .range(from, to),
+    ),
     supabase.from('team_members').select('id, name, email, auth_user_id, active').eq('active', true),
-    supabase.from('clicks').select('team_member_id, contact_id, clicked_at'),
+    pageAll<{ team_member_id: string | null; contact_id: string | null; clicked_at: string | null }>((from, to) =>
+      supabase.from('clicks').select('team_member_id, contact_id, clicked_at').order('id').range(from, to),
+    ),
   ])
 
   if (contactsResult.error) throw new Error('Could not read the contacts.')
   if (teamResult.error) throw new Error('Could not read the team.')
 
   const contacts: Contact[] = []
-  for (const row of contactsResult.data ?? []) {
-    const linkedinUrl = normalizeLinkedInUrl(row.linkedin_url ?? '')
-    const name = (row.full_name ?? '').replace(/\s+/g, ' ').trim()
-    if (!linkedinUrl || !name || !row.id) continue
-    const group = (row.contact_group ?? '').replace(/\s+/g, ' ').trim()
-    contacts.push({
-      id: row.id,
-      name,
-      role: (row.role ?? '').replace(/\s+/g, ' ').trim(),
-      company: (row.company ?? '').replace(/\s+/g, ' ').trim(),
-      group,
-      linkedinUrl,
-      technical: contactIsTechnical(group, '', technicalPattern),
-    })
+  for (const row of contactsResult.rows) {
+    const contact = mapContact(row, technicalPattern)
+    if (contact) contacts.push(contact)
   }
 
   const team: TeamMember[] = (teamResult.data ?? [])
@@ -71,13 +114,98 @@ export async function loadRoster(supabase: SupabaseClient, technicalPattern: str
 
   const clicks = clicksResult.error
     ? []
-    : (clicksResult.data ?? []).flatMap((row) =>
+    : clicksResult.rows.flatMap((row) =>
         row.team_member_id && row.contact_id
           ? [{ memberId: row.team_member_id, contactId: row.contact_id, clickedAt: row.clicked_at ?? '' }]
           : [],
       )
 
   return { contacts, team, clicks, teamRows: (teamResult.data ?? []) as TeamRow[] }
+}
+
+export type ElencoCompanyStat = {
+  company: string
+  profiles: number
+  clicks: number
+}
+
+export async function loadElencoCompanyStats(supabase: SupabaseClient): Promise<ElencoCompanyStat[]> {
+  const { rows, error } = await pageAll<{
+    company: string | null
+    profiles: number | null
+    clicks: number | null
+  }>((from, to) => supabase.from('elenco_company_stats').select('company, profiles, clicks').order('company').range(from, to))
+  if (error) throw new Error('Could not read the companies.')
+  const merged = new Map<string, ElencoCompanyStat>()
+  for (const row of rows) {
+    const company = cleanCompanyName(row.company ?? '')
+    if (!company) continue
+    const current = merged.get(company) ?? { company, profiles: 0, clicks: 0 }
+    current.profiles += asCount(row.profiles)
+    current.clicks += asCount(row.clicks)
+    merged.set(company, current)
+  }
+  return [...merged.values()]
+}
+
+export async function loadElencoContacts(
+  supabase: SupabaseClient,
+  technicalPattern: string,
+  companies: string[],
+): Promise<Contact[]> {
+  const names = uniqueCompanyFilter(companies)
+  const { rows, error } = await pageAll<ContactRow>((from, to) => {
+    const query = supabase.from('elenco_contacts').select('id, company, full_name, role, contact_group, linkedin_url, company_rank')
+    const filtered = names.length > 0 ? query.in('company', names) : query.lte('company_rank', ELENCO_DEPTH)
+    return filtered.order('company').order('company_rank').range(from, to)
+  })
+  if (error) throw new Error('Could not read the list.')
+  const contacts: Contact[] = []
+  for (const row of rows) {
+    const contact = mapContact(row, technicalPattern)
+    if (contact) contacts.push(contact)
+  }
+  return contacts
+}
+
+export async function loadElencoClicks(supabase: SupabaseClient, memberId: string, now: Date) {
+  const since = new Date(now.getTime() - COOL_WINDOW_MS).toISOString()
+  const [mine, recent] = await Promise.all([
+    pageAll<ClickRow>((from, to) =>
+      supabase
+        .from('clicks')
+        .select('id, team_member_id, contact_id, clicked_at')
+        .eq('team_member_id', memberId)
+        .order('id')
+        .range(from, to),
+    ),
+    pageAll<ClickRow>((from, to) =>
+      supabase.from('clicks').select('id, team_member_id, contact_id, clicked_at').gte('clicked_at', since).order('id').range(from, to),
+    ),
+  ])
+  if (mine.error || recent.error) throw new Error('Could not read the clicks.')
+  const byId = new Map<string, { memberId: string; contactId: string; clickedAt: string }>()
+  for (const row of [...mine.rows, ...recent.rows]) {
+    if (row.id == null || !row.team_member_id || !row.contact_id) continue
+    byId.set(String(row.id), { memberId: row.team_member_id, contactId: row.contact_id, clickedAt: row.clicked_at ?? '' })
+  }
+  return [...byId.values()]
+}
+
+function uniqueCompanyFilter(companies: string[]): string[] {
+  return [...new Set(companies.map((company) => cleanCompanyName(company)).filter(Boolean))]
+}
+
+function asCount(value: unknown): number {
+  const number = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(number) ? number : 0
+}
+
+type ClickRow = {
+  id: number | string | null
+  team_member_id: string | null
+  contact_id: string | null
+  clicked_at: string | null
 }
 
 export async function loadHotWeeks(supabase: SupabaseClient): Promise<{ weekStart: string; company: string }[]> {

@@ -2,37 +2,51 @@ import { NextResponse } from 'next/server'
 
 import { loadConfigFile } from '../../../lib/data'
 import { todayIso } from '../../../lib/dates'
-import { buildMemberList, companyScores, hiddenContactIds, resolveHotCompany, weekStartIso } from '../../../lib/listOrder'
+import { companiesFromSearchParams } from '../../../lib/elenco'
+import { buildMemberList, hiddenContactIds, resolveHotCompany, weekStartIso, type CompanyScore } from '../../../lib/listOrder'
 import { createServerSupabase } from '../../../lib/supabase/server'
-import { loadHotWeeks, loadRoster, memberForUser } from '../../../lib/supabase/team'
+import {
+  loadActiveTeam,
+  loadElencoClicks,
+  loadElencoCompanyStats,
+  loadElencoContacts,
+  loadHotWeeks,
+  memberForUser,
+} from '../../../lib/supabase/team'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const supabase = await createServerSupabase()
     const { data } = await supabase.auth.getUser()
     if (!data.user) return NextResponse.json({ error: 'Sign-in required.' }, { status: 401 })
 
     const config = loadConfigFile()
-    const roster = await loadRoster(supabase, config.technicalGroupPattern)
-    const member = memberForUser(roster.teamRows, data.user)
+    const teamRows = await loadActiveTeam(supabase)
+    const member = memberForUser(teamRows, data.user)
     if (!member) return NextResponse.json({ error: 'This email is not on the team.' }, { status: 403 })
 
+    const requested = companiesFromSearchParams(new URL(request.url).searchParams)
     const now = new Date()
+    const [stats, contacts, clicks, forced] = await Promise.all([
+      loadElencoCompanyStats(supabase),
+      loadElencoContacts(supabase, config.technicalGroupPattern, requested),
+      loadElencoClicks(supabase, member.id, now),
+      loadHotWeeks(supabase),
+    ])
+    const scores: CompanyScore[] = stats.map((stat) => ({ name: stat.company, profiles: stat.profiles, clicks: stat.clicks }))
+    const hotCompany = resolveHotCompany(weekStartIso(config.timezone, now), scores, forced)
     const isoDate = todayIso(config.timezone, now)
-    const forced = await loadHotWeeks(supabase)
-    const hotCompany = resolveHotCompany(weekStartIso(config.timezone, now), companyScores(roster.contacts, roster.clicks), forced)
-    const cards = buildMemberList(roster.contacts, roster.clicks, member.id, isoDate, now, hotCompany)
+    const cards = buildMemberList(contacts, clicks, member.id, isoDate, now, hotCompany)
     const contactLabels = Object.fromEntries(
-      roster.contacts.map((contact) => [
-        contact.id,
-        { name: contact.name, role: contact.role, company: contact.company, linkedinUrl: contact.linkedinUrl },
+      cards.map((card) => [
+        card.id,
+        { name: card.name, role: card.role, company: card.company, linkedinUrl: card.linkedinUrl },
       ]),
     )
-    const companies = [...new Set(roster.contacts.map((contact) => contact.company).filter(Boolean))].sort((left, right) =>
-      left.localeCompare(right, 'it'),
-    )
+    const companies = stats.map((stat) => stat.company).sort((left, right) => left.localeCompare(right, 'it'))
+    const companyProfiles = Object.fromEntries(stats.map((stat) => [stat.company, stat.profiles]))
     return NextResponse.json({
       isoDate,
       timezone: config.timezone,
@@ -40,7 +54,8 @@ export async function GET() {
       memberName: member.name,
       cards,
       companies,
-      openedContactIds: hiddenContactIds(roster.clicks, member.id, now),
+      companyProfiles,
+      openedContactIds: hiddenContactIds(clicks, member.id, now),
       hotCompany,
       contactLabels,
       beforeStart: false,

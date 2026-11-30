@@ -84,15 +84,19 @@ export function homeForMember(
 ): HomeView {
   const member = plan.members.find((item) => item.id === memberId)
   const opened = new Set(openedContactIds)
+  const companyProfiles: Record<string, number> = {}
+  for (const card of plan.cardsByMember[memberId] ?? []) {
+    if (!card.company) continue
+    companyProfiles[card.company] = (companyProfiles[card.company] ?? 0) + 1
+  }
   return {
     isoDate: plan.isoDate,
     timezone: plan.timezone,
     memberId,
     memberName: member?.name ?? '',
     cards: (plan.cardsByMember[memberId] ?? []).filter((card) => !opened.has(card.id)),
-    companies: [...new Set((plan.cardsByMember[memberId] ?? []).map((card) => card.company).filter(Boolean))].sort((left, right) =>
-      left.localeCompare(right, 'it'),
-    ),
+    companies: Object.keys(companyProfiles).sort((left, right) => left.localeCompare(right, 'it')),
+    companyProfiles,
     openedContactIds,
     contactLabels,
     beforeStart: plan.beforeStart,

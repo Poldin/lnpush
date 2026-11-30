@@ -7,6 +7,7 @@ import {
   companyFilterLabel,
   companyFilterParams,
   companyIsSelected,
+  companyOptionLabel,
   readCompanyFilter,
   selectAllState,
   toggleCompanyInFilter,
@@ -15,6 +16,7 @@ import {
   type CompanyFilter,
 } from '../lib/companies'
 import { todayIso } from '../lib/dates'
+import { elencoPath, selectionNeedsFullCompanies } from '../lib/elenco'
 import { DAILY_GOAL, dailyGoal, dailyGoalLine } from '../lib/goal'
 import { openingChart, smoothCurve, type ChartRange } from '../lib/openingChart'
 import { sortListCards } from '../lib/listOrder'
@@ -50,6 +52,52 @@ async function fetchQuickNotes(): Promise<string[] | null> {
     return data.notes.filter((item): item is string => typeof item === 'string').slice(0, 3)
   } catch {
     return null
+  }
+}
+
+type FocusedList = {
+  key: string
+  cards: CardView[]
+  labels: Record<string, ContactLabel>
+}
+
+function pickedKeyOf(picked: string[]): string {
+  return [...picked].sort((left, right) => left.localeCompare(right, 'it')).join('\u0000')
+}
+
+function withClickTime(cards: CardView[], contactId: string, clickedAt: string): CardView[] {
+  return cards.map((card) => (card.id === contactId ? { ...card, clickTimes: [...(card.clickTimes ?? []), clickedAt] } : card))
+}
+
+function unionIds(current: Set<string>, ids: string[]): Set<string> {
+  const next = new Set(current)
+  for (const id of ids) next.add(id)
+  return next
+}
+
+function mergeHome(current: HomeView | null, incoming: HomeView, takeCards: boolean): HomeView {
+  if (!current) return takeCards ? incoming : { ...incoming, cards: [] }
+  const useIncomingMeta = takeCards || current.companies.length === 0
+  return {
+    ...current,
+    ...(takeCards
+      ? {
+          isoDate: incoming.isoDate,
+          timezone: incoming.timezone,
+          memberId: incoming.memberId,
+          memberName: incoming.memberName,
+          beforeStart: incoming.beforeStart,
+          startLabel: incoming.startLabel,
+          cooldownDays: incoming.cooldownDays,
+          maxMembersPerContact: incoming.maxMembersPerContact,
+        }
+      : {}),
+    cards: takeCards ? incoming.cards : current.cards,
+    companies: useIncomingMeta ? incoming.companies : current.companies,
+    companyProfiles: useIncomingMeta ? incoming.companyProfiles : current.companyProfiles,
+    hotCompany: current.hotCompany ?? incoming.hotCompany,
+    contactLabels: { ...current.contactLabels, ...incoming.contactLabels },
+    openedContactIds: [...new Set([...current.openedContactIds, ...incoming.openedContactIds])],
   }
 }
 
@@ -96,6 +144,10 @@ export function TodayApp({
   const [usageShown, setUsageShown] = useState(10)
   const [elenco, setElenco] = useState<HomeView | null>(null)
   const [elencoError, setElencoError] = useState(false)
+  const [poolReady, setPoolReady] = useState(false)
+  const [focused, setFocused] = useState<FocusedList | null>(null)
+  const [focusedError, setFocusedError] = useState(false)
+  const focusedCache = useRef(new Map<string, FocusedList>())
   const [usage, setUsage] = useState<UsageView | null>(null)
   const [usageError, setUsageError] = useState(false)
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set())
@@ -242,7 +294,7 @@ export function TodayApp({
 
   useEffect(() => {
     let cancel = false
-    void fetch('/api/elenco')
+    void fetch(elencoPath([]))
       .then(async (response) => {
         if (cancel) return
         if (!response.ok) {
@@ -250,8 +302,10 @@ export function TodayApp({
           return
         }
         const data = (await response.json()) as HomeView
-        setElenco(data)
-        setHiddenIds(new Set(data.openedContactIds))
+        if (cancel) return
+        setElenco((current) => mergeHome(current, data, true))
+        setHiddenIds((current) => unionIds(current, data.openedContactIds))
+        setPoolReady(true)
       })
       .catch(() => {
         if (!cancel) setElencoError(true)
@@ -274,6 +328,42 @@ export function TodayApp({
       cancel = true
     }
   }, [])
+
+  const pickedNames = companyFilter.mode === 'pick' ? companyFilter.picked : []
+  const pickedKey = companyFilter.mode === 'pick' ? pickedKeyOf(pickedNames) : ''
+  const needsFull =
+    companyFilter.mode === 'pick' && selectionNeedsFullCompanies(pickedNames, elenco ? elenco.companyProfiles : undefined)
+
+  useEffect(() => {
+    if (!pickedKey || !needsFull) return
+    const cached = focusedCache.current.get(pickedKey)
+    if (cached) {
+      setFocused(cached)
+      setFocusedError(false)
+      return
+    }
+    let cancel = false
+    setFocusedError(false)
+    void fetch(elencoPath(pickedKey.split('\u0000')))
+      .then(async (response) => {
+        if (!response.ok) throw new Error('list')
+        return (await response.json()) as HomeView
+      })
+      .then((data) => {
+        if (cancel) return
+        const next = { key: pickedKey, cards: data.cards, labels: data.contactLabels }
+        focusedCache.current.set(pickedKey, next)
+        setFocused(next)
+        setElenco((current) => mergeHome(current, data, false))
+        setHiddenIds((current) => unionIds(current, data.openedContactIds))
+      })
+      .catch(() => {
+        if (!cancel) setFocusedError(true)
+      })
+    return () => {
+      cancel = true
+    }
+  }, [pickedKey, needsFull])
 
   function later() {
     window.sessionStorage.setItem('lnpush-passkey-later', '1')
@@ -440,14 +530,20 @@ function confirmOpen(card: CardView) {
           rememberOwnOpening(row.contact_id, clickedAt)
           return
         }
+        const contactId = row.contact_id
         setElenco((current) => {
           if (!current) return current
-          return {
-            ...current,
-            cards: current.cards.map((card) =>
-              card.id === row.contact_id ? { ...card, clickTimes: [...(card.clickTimes ?? []), clickedAt] } : card,
-            ),
+          return { ...current, cards: withClickTime(current.cards, contactId, clickedAt) }
+        })
+        setFocused((current) => {
+          let nextCurrent = current
+          for (const [key, list] of focusedCache.current) {
+            if (!list.cards.some((card) => card.id === contactId)) continue
+            const next = { ...list, cards: withClickTime(list.cards, contactId, clickedAt) }
+            focusedCache.current.set(key, next)
+            if (current?.key === key) nextCurrent = next
           }
+          return nextCurrent
         })
       })
       .subscribe()
@@ -456,23 +552,28 @@ function confirmOpen(card: CardView) {
     }
   }, [memberId, timezone])
 
-  const visibleCards = sortListCards(
-    (elenco?.cards ?? []).filter((card) => !hiddenIds.has(card.id)),
-    {
-      memberId,
-      date: elenco?.isoDate ?? isoDate,
-      now: new Date(),
-      hotCompany: elenco?.hotCompany ?? null,
-    },
-  )
-  const allCompanies = elenco?.companies ?? []
-  const filteredCards =
-    companyFilter.mode === 'all'
-      ? visibleCards
-      : companyFilter.mode === 'none'
-        ? []
-        : visibleCards.filter((card) => companyFilter.picked.includes(card.company))
+  const sortArgs = {
+    memberId,
+    date: elenco?.isoDate ?? isoDate,
+    now: new Date(),
+    hotCompany: elenco?.hotCompany ?? null,
+  }
+  const pool = (elenco?.cards ?? []).filter((card) => !hiddenIds.has(card.id))
+  const poolCards = sortListCards(pool, sortArgs)
+  const hasFocused = companyFilter.mode === 'pick' && focused?.key === pickedKey
+  const listPending = companyFilter.mode === 'pick' && needsFull && !hasFocused && !focusedError
+  const listSource =
+    companyFilter.mode === 'none' || (needsFull && focusedError) || listPending
+      ? []
+      : hasFocused
+        ? (focused?.cards ?? []).filter((card) => !hiddenIds.has(card.id) && companyFilter.picked.includes(card.company))
+        : companyFilter.mode === 'pick'
+          ? pool.filter((card) => companyFilter.picked.includes(card.company))
+          : pool
+  const filteredCards = sortListCards(listSource, sortArgs)
   const shownCards = filteredCards.slice(0, shownCount)
+  const allCompanies = elenco?.companies ?? []
+  const listEmpty = Boolean(elenco) && !listPending && !(needsFull && focusedError) && filteredCards.length === 0
   const companyChoices = withHotCompanyFirst(
     allCompanies.filter((company) => company.toLocaleLowerCase('it').includes(companyQuery.trim().toLocaleLowerCase('it'))),
     elenco?.hotCompany,
@@ -520,9 +621,9 @@ function confirmOpen(card: CardView) {
 
       {tab === 'slack' ? (
         <SlackPreview
-          loading={!elenco && !elencoError}
+          loading={!poolReady && !elencoError}
           error={elencoError}
-          cards={visibleCards}
+          cards={poolCards}
           today={mine?.counts.today ?? 0}
           timeZone={timezone}
           onOpen={openFromSlack}
@@ -576,7 +677,7 @@ function confirmOpen(card: CardView) {
       ) : null}
       {tab === 'elenco' && passkey === 'done' ? <p className="status">Device saved.</p> : null}
 
-      {tab === 'elenco' && elencoError ? (
+      {tab === 'elenco' && elencoError && (!elenco || companyFilter.mode === 'all') ? (
         <section className="card" id="lista">
           <h2 className="name">List</h2>
           <p className="role">The list cannot be loaded right now.</p>
@@ -585,7 +686,7 @@ function confirmOpen(card: CardView) {
 
       {tab === 'elenco' && !elenco && !elencoError ? <ElencoSkeleton /> : null}
 
-      {tab === 'elenco' && elenco && visibleCards.length === 0 ? (
+      {tab === 'elenco' && !elencoError && listEmpty && companyFilter.mode === 'all' && poolCards.length === 0 ? (
         <section className="card" id="lista">
           <h2 className="name">The list is empty</h2>
           <p className="role">You have already opened every profile here.</p>
@@ -598,6 +699,7 @@ function confirmOpen(card: CardView) {
           query={companyQuery}
           filter={companyFilter}
           allCompanies={allCompanies}
+          profiles={elenco.companyProfiles}
           hotCompany={elenco.hotCompany ?? null}
           choices={companyChoices}
           onToggleOpen={() => setFilterOpen((current) => !current)}
@@ -608,7 +710,16 @@ function confirmOpen(card: CardView) {
         />
       ) : null}
 
-      {tab === 'elenco' && elenco && !elenco.beforeStart && filteredCards.length === 0 && visibleCards.length > 0 ? (
+      {tab === 'elenco' && needsFull && focusedError ? (
+        <section className="card">
+          <h2 className="name">List</h2>
+          <p className="role">The list cannot be loaded right now.</p>
+        </section>
+      ) : null}
+
+      {tab === 'elenco' && elenco && listPending ? <ElencoSkeleton /> : null}
+
+      {tab === 'elenco' && listEmpty && companyFilter.mode !== 'all' ? (
         <section className="card">
           <h2 className="name">No profiles</h2>
           <p className="role">No profiles for the selected companies.</p>
@@ -675,6 +786,7 @@ function CompanyFilter({
   query,
   filter,
   allCompanies,
+  profiles,
   hotCompany,
   choices,
   onToggleOpen,
@@ -687,6 +799,7 @@ function CompanyFilter({
   query: string
   filter: CompanyFilter
   allCompanies: string[]
+  profiles: Record<string, number>
   hotCompany: string | null
   choices: string[]
   onToggleOpen: () => void
@@ -774,7 +887,7 @@ function CompanyFilter({
               />
               <span>
                 {company === hotCompany ? <span aria-hidden="true">🔥 </span> : null}
-                {company}
+                {companyOptionLabel(company, profiles[company])}
               </span>
             </label>
           ))}
