@@ -209,7 +209,7 @@ export type ProfileCountResult = { ok: true; profiles: number } | { ok: false; e
 
 export async function countProfilesForCompany(supabase: SupabaseClient, companyId: string): Promise<ProfileCountResult> {
   try {
-    const { data, error } = await supabase.from('collector_companies').select('name').eq('id', companyId).maybeSingle()
+    const { data, error } = await supabase.from('collector_companies').select('id, name').eq('id', companyId).maybeSingle()
     if (error) throw new Error(explainDbError(error))
     const name = cleanText(data?.name ?? '')
     if (!data?.id || !name) return { ok: false, error: 'Company not found.', status: 404 }
