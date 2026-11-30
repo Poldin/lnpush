@@ -18,7 +18,7 @@ import { todayIso } from '../lib/dates'
 import { DAILY_GOAL, dailyGoal, dailyGoalLine } from '../lib/goal'
 import { openingChart, smoothCurve, type ChartRange } from '../lib/openingChart'
 import { sortListCards } from '../lib/listOrder'
-import { parseClickId, type FeedbackRating } from '../lib/feedback'
+import { applyQuickNote, parseClickId, type FeedbackRating } from '../lib/feedback'
 import { createBrowserSupabase } from '../lib/supabase/browser'
 import { gestureCountsAsTap, nextTabFromSwipe } from '../lib/swipe'
 import { tabQuery, type AppTab } from '../lib/tabs'
@@ -39,6 +39,18 @@ type VisitFeedbackState = {
   note: string
   phase: 'form' | 'saving' | 'saved'
   error: string
+}
+
+async function fetchQuickNotes(): Promise<string[] | null> {
+  try {
+    const response = await fetch('/api/feedback/top-notes')
+    if (!response.ok) return null
+    const data = (await response.json()) as { notes?: unknown }
+    if (!Array.isArray(data.notes)) return null
+    return data.notes.filter((item): item is string => typeof item === 'string').slice(0, 3)
+  } catch {
+    return null
+  }
 }
 
 async function recordOpening(contactId: string): Promise<number | null> {
@@ -95,11 +107,22 @@ export function TodayApp({
   const [passkey, setPasskey] = useState<'hidden' | 'offer' | 'ready' | 'done'>('hidden')
   const [passkeyMessage, setPasskeyMessage] = useState('')
   const [feedback, setFeedback] = useState<VisitFeedbackState | null>(null)
+  const [quickNotes, setQuickNotes] = useState<string[]>([])
   const feedbackRef = useRef<VisitFeedbackState | null>(null)
   feedbackRef.current = feedback
   const openingRequest = useRef<Promise<number | null>>(Promise.resolve(null))
   const feedbackGeneration = useRef(0)
   const feedbackCloseTimer = useRef<number | null>(null)
+
+  useEffect(() => {
+    let cancel = false
+    void fetchQuickNotes().then((notes) => {
+      if (!cancel && notes) setQuickNotes(notes)
+    })
+    return () => {
+      cancel = true
+    }
+  }, [])
 
   useEffect(() => {
     const checkDay = () => {
@@ -326,7 +349,7 @@ function confirmOpen(card: CardView) {
       feedbackCloseTimer.current = null
     }
     feedbackGeneration.current += 1
-    setFeedback({
+    writeFeedback({
       contactId: card.id,
       contactName: card.name,
       rating: null,
@@ -343,17 +366,31 @@ function confirmOpen(card: CardView) {
       feedbackCloseTimer.current = null
     }
     feedbackGeneration.current += 1
-    setFeedback(null)
+    writeFeedback(null)
   }
 
-  async function saveFeedback() {
+  function writeFeedback(next: VisitFeedbackState | null) {
+    feedbackRef.current = next
+    setFeedback(next)
+  }
+
+  function chooseRating(rating: FeedbackRating) {
     const current = feedbackRef.current
-    if (!current || current.phase !== 'form' || !current.rating) return
+    if (!current || current.phase !== 'form') return
     const generation = feedbackGeneration.current
-    const rating = current.rating
-    const note = current.note
-    const contactId = current.contactId
-    setFeedback({ ...current, phase: 'saving', error: '' })
+    const next: VisitFeedbackState = { ...current, rating, phase: 'saving', error: '' }
+    writeFeedback(next)
+    void persistFeedback(next, generation)
+  }
+
+  function applyChip(chip: string) {
+    const current = feedbackRef.current
+    if (!current || current.phase !== 'form') return
+    writeFeedback({ ...current, note: applyQuickNote(current.note, chip) })
+  }
+
+  async function persistFeedback(current: VisitFeedbackState, generation: number) {
+    if (!current.rating) return
     const clickId = await Promise.race([
       openingRequest.current,
       new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 5000)),
@@ -363,21 +400,29 @@ function confirmOpen(card: CardView) {
       const response = await fetch('/api/feedback', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ contactId, clickId, rating, note }),
+        body: JSON.stringify({
+          contactId: current.contactId,
+          clickId,
+          rating: current.rating,
+          note: current.note,
+        }),
       })
       if (feedbackGeneration.current !== generation) return
       if (!response.ok) {
-        setFeedback((value) => (value ? { ...value, phase: 'form', error: 'Non salvato. Riprova.' } : value))
+        writeFeedback({ ...current, phase: 'form', rating: null, error: 'Non salvato. Riprova.' })
         return
       }
-      setFeedback((value) => (value ? { ...value, phase: 'saved', error: '' } : value))
+      writeFeedback({ ...current, phase: 'saved', error: '' })
+      void fetchQuickNotes().then((notes) => {
+        if (notes) setQuickNotes(notes)
+      })
       feedbackCloseTimer.current = window.setTimeout(() => {
         if (feedbackGeneration.current !== generation) return
-        setFeedback(null)
+        writeFeedback(null)
       }, 900)
     } catch {
       if (feedbackGeneration.current !== generation) return
-      setFeedback((value) => (value ? { ...value, phase: 'form', error: 'Non salvato. Riprova.' } : value))
+      writeFeedback({ ...current, phase: 'form', rating: null, error: 'Non salvato. Riprova.' })
     }
   }
 
@@ -611,13 +656,14 @@ function confirmOpen(card: CardView) {
         note={feedback?.note ?? ''}
         phase={feedback?.phase ?? 'form'}
         error={feedback?.error ?? ''}
-        onRating={(rating) => {
-          setFeedback((current) => (current && current.phase === 'form' ? { ...current, rating } : current))
-        }}
+        quickNotes={quickNotes}
+        onRating={chooseRating}
         onNote={(note) => {
-          setFeedback((current) => (current && current.phase === 'form' ? { ...current, note } : current))
+          const current = feedbackRef.current
+          if (!current || current.phase !== 'form') return
+          writeFeedback({ ...current, note })
         }}
-        onSave={() => void saveFeedback()}
+        onQuickNote={applyChip}
         onDismiss={dismissFeedback}
       />
     </main>
@@ -1211,9 +1257,10 @@ function VisitFeedbackDialog({
   note,
   phase,
   error,
+  quickNotes,
   onRating,
   onNote,
-  onSave,
+  onQuickNote,
   onDismiss,
 }: {
   open: boolean
@@ -1222,9 +1269,10 @@ function VisitFeedbackDialog({
   note: string
   phase: VisitFeedbackState['phase']
   error: string
+  quickNotes: string[]
   onRating: (rating: FeedbackRating) => void
   onNote: (note: string) => void
-  onSave: () => void
+  onQuickNote: (note: string) => void
   onDismiss: () => void
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -1279,6 +1327,31 @@ function VisitFeedbackDialog({
           </p>
         ) : (
           <>
+            <label className="feedback-note">
+              Note (opzionale)
+              <textarea value={note} rows={3} disabled={phase === 'saving'} onChange={(event) => onNote(event.target.value)} />
+            </label>
+            {quickNotes.length > 0 ? (
+              <div className="feedback-chips" role="group" aria-label="Note frequenti">
+                {quickNotes.map((chip) => (
+                  <button
+                    key={chip}
+                    className="feedback-chip"
+                    type="button"
+                    title={chip}
+                    disabled={phase === 'saving'}
+                    onClick={() => onQuickNote(chip)}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {error ? (
+              <p className="feedback-error" role="alert">
+                {error}
+              </p>
+            ) : null}
             <div className="feedback-ratings" role="group" aria-label="Valutazione">
               {FEEDBACK_CHOICES.map((choice) => (
                 <button
@@ -1293,18 +1366,6 @@ function VisitFeedbackDialog({
                 </button>
               ))}
             </div>
-            <label className="feedback-note">
-              Note (opzionale)
-              <textarea value={note} rows={3} disabled={phase === 'saving'} onChange={(event) => onNote(event.target.value)} />
-            </label>
-            {error ? (
-              <p className="feedback-error" role="alert">
-                {error}
-              </p>
-            ) : null}
-            <button className="primary feedback-save" type="button" onClick={onSave} disabled={rating === null || phase !== 'form'}>
-              {phase === 'saving' ? 'Salvo…' : 'Salva'}
-            </button>
           </>
         )}
       </div>
