@@ -1,130 +1,53 @@
-const pageEl = document.querySelector('#page')
-const doneEl = document.querySelector('#done')
-const statusEl = document.querySelector('#status')
-const companyEl = document.querySelector('#company')
-const pagesEl = document.querySelector('#pages')
-const autoEl = document.querySelector('#auto')
+const goEl = document.querySelector('#go')
+const leftEl = document.querySelector('#left')
+const hintEl = document.querySelector('#hint')
 const optionsEl = document.querySelector('#options')
-
-let quotedCompany = ''
 
 optionsEl.addEventListener('click', () => {
   chrome.runtime.openOptionsPage()
 })
 
-companyEl.addEventListener('change', async () => {
-  const selected = companyEl.selectedOptions[0]
-  await chrome.storage.local.set({
-    companyId: companyEl.value,
-    companyName: selected?.dataset.name || '',
-  })
-  await refresh()
-})
-
-pagesEl.addEventListener('change', async () => {
-  const pages = clampPages(pagesEl.value)
-  pagesEl.value = String(pages)
-  await chrome.storage.local.set({ pages })
-})
-
-autoEl.addEventListener('change', async () => {
-  await chrome.storage.local.set({ autoSave: autoEl.checked })
-})
-
-doneEl.addEventListener('click', async () => {
-  statusEl.textContent = ''
-  statusEl.classList.remove('error')
-  doneEl.disabled = true
-  const state = await tabState()
-  const company = state?.company || companyName()
-  const companyId = state?.quoted ? '' : companyEl.value
+goEl.addEventListener('click', async () => {
+  goEl.disabled = true
   try {
-    const result = await chrome.runtime.sendMessage({
-      type: 'done',
-      company,
-      companyId,
-      pages: clampPages(pagesEl.value),
-    })
-    if (!result?.ok) {
-      statusEl.textContent = result?.error || 'Could not update the company.'
-      statusEl.classList.add('error')
-      return
-    }
-    if (!result.next) {
-      statusEl.textContent = 'Marked done. No pending companies left.'
-    } else if (result.opened === false) {
-      statusEl.textContent = result.error || `Marked done. Next is ${result.next.name}.`
-      statusEl.classList.add('error')
-    } else {
-      statusEl.textContent = `Opened ${result.next.name}.`
-    }
-    await refresh()
+    const active = await isActive()
+    await chrome.runtime.sendMessage({ type: active ? 'stop' : 'start' })
   } finally {
-    doneEl.disabled = !company && !companyEl.value
+    goEl.disabled = false
+    await render()
   }
 })
 
-function companyName() {
-  return companyEl.selectedOptions[0]?.dataset.name || ''
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.sessionUntil || changes.apiKey)) void render()
+})
+
+void render()
+window.setInterval(() => {
+  void render()
+}, 1000)
+
+async function isActive() {
+  const { sessionUntil } = await chrome.storage.local.get('sessionUntil')
+  return typeof sessionUntil === 'number' && sessionUntil > Date.now()
 }
 
-function clampPages(value) {
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed)) return 5
-  return Math.min(10, Math.max(1, Math.round(parsed)))
+async function render() {
+  const stored = await chrome.storage.local.get(['sessionUntil', 'apiKey'])
+  const until = typeof stored.sessionUntil === 'number' ? stored.sessionUntil : 0
+  const left = until - Date.now()
+  const active = left > 0
+  goEl.textContent = active ? 'Stop' : 'Start 30 min'
+  leftEl.hidden = !active
+  leftEl.textContent = active ? formatLeft(left) : ''
+  const hasKey = typeof stored.apiKey === 'string' && stored.apiKey.trim().length > 0
+  hintEl.hidden = hasKey
+  hintEl.textContent = hasKey ? '' : 'Add the API key in options.'
 }
 
-async function tabState() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-  if (!tab?.id || !tab.url?.startsWith('https://www.google.com/search')) return null
-  try {
-    return await chrome.tabs.sendMessage(tab.id, { type: 'state' })
-  } catch {
-    return { unavailable: true }
-  }
+function formatLeft(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
 }
-
-async function refresh() {
-  const stored = await chrome.storage.local.get(['companyId', 'companyName', 'pages', 'autoSave'])
-  pagesEl.value = String(clampPages(stored.pages ?? 5))
-  autoEl.checked = stored.autoSave === true
-
-  const listed = await chrome.runtime.sendMessage({ type: 'companies' })
-  const companies = listed?.ok && Array.isArray(listed.companies) ? listed.companies : []
-  companyEl.replaceChildren()
-  const empty = document.createElement('option')
-  empty.value = ''
-  empty.textContent = 'Pick a company'
-  companyEl.append(empty)
-  for (const company of companies) {
-    if (!company?.id || !company?.name) continue
-    const option = document.createElement('option')
-    option.value = company.id
-    option.dataset.name = company.name
-    option.textContent = company.name
-    companyEl.append(option)
-  }
-  if (stored.companyId && [...companyEl.options].some((option) => option.value === stored.companyId)) {
-    companyEl.value = stored.companyId
-  }
-
-  const state = await tabState()
-  quotedCompany = state?.quoted && state.company ? state.company : ''
-  if (state?.unavailable) {
-    pageEl.textContent = 'Reload the Google results page, then open this popup again.'
-  } else if (quotedCompany) {
-    const count = typeof state.count === 'number' ? ` · ${state.count} profiles` : ''
-    pageEl.textContent = `This page: ${quotedCompany}${count}`
-  } else if (state) {
-    pageEl.textContent = companyName() ? `Using ${companyName()}.` : 'No company in the query. Pick one below.'
-  } else {
-    pageEl.textContent = 'Open a Google results page.'
-  }
-  if (!listed?.ok && listed?.error) {
-    statusEl.textContent = listed.error
-    statusEl.classList.add('error')
-  }
-  doneEl.disabled = !quotedCompany && !companyEl.value
-}
-
-void refresh()

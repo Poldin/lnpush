@@ -51,15 +51,18 @@ select {
   background: #fff;
 }
 
-label.check {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
+button.go {
+  font-size: 20px;
+  padding: 22px 12px;
+  border-radius: 12px;
 }
 
-label.check input {
-  width: auto;
-  margin: 2px 0 0;
+.count {
+  margin: 0 0 12px;
+  font-size: 32px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 button {

@@ -145,9 +145,13 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" \
 
 ## Estensione Chrome
 
-La cartella `extension` è un’estensione Manifest V3. Sulla pagina dei risultati di `google.com` raccoglie i link `linkedin.com/in/` (anche quelli dentro `/url?q=…`), li normalizza come l’incolla di `/collect`, e tiene un risultato solo se titolo o snippet citano l’azienda. Scarta `ex-`, `former` e `previously`.
+La cartella `extension` è un’estensione Manifest V3. Nel popup, **Start 30 min** scrive in `chrome.storage.local` la scadenza (adesso + 30 minuti) e programma un `chrome.alarms`. **Stop** la cancella prima. L’icona mostra i minuti rimasti.
 
-`POST /api/collect/extension` con `Authorization: Bearer <chiave>` riceve `{ "company", "profiles": [{ "url", "name", "title" }] }`. Inserisce in `contacts` con `ON CONFLICT (linkedin_url) DO NOTHING` e risponde `{ "added", "duplicates" }`. `GET` elenca le aziende `pending`. `POST` con `{ "action": "done", "company", "pages" }` segna l’azienda e restituisce le pagine Google della successiva: `site:linkedin.com/in "<Azienda>"`, lo stesso schema di `/collect`.
+Finché il tempo è attivo, ogni pagina `https://www.google.com/search*` la cui query contiene `site:linkedin.com/in` viene letta in silenzio. L’azienda è il primo testo tra virgolette, per esempio `"GKN Automotive"`. Senza virgolette non salva. Raccoglie tutti i link `linkedin.com/in/` (anche dentro `/url?q=…`), li normalizza in `https://www.linkedin.com/in/<slug>` con nome e titolo del risultato, e manda `POST /api/collect/extension` con `{ company, profiles }`. Non filtra la menzione dell’azienda, non scarta `ex-` / `former` e non chiede conferma. Se Google aggiunge risultati sulla stessa pagina, un `MutationObserver` invia solo gli URL nuovi.
+
+Allo scadere smette di salvare. Se Chrome è aperto, mostra una notifica e, sulla scheda Google corrente, la riga `lnpush: time's up. Click to restart the 30-min countdown.` Un clic fa ripartire i 30 minuti.
+
+`POST /api/collect/extension` con `Authorization: Bearer <chiave>` riceve `{ "company", "profiles": [{ "url", "name", "title" }] }`. Inserisce in `contacts` con `ON CONFLICT (linkedin_url) DO NOTHING` e risponde `{ "added", "duplicates" }`. I duplicati non vengono reinseriti. La route è la stessa di prima: `GET` elenca ancora le aziende `pending`, `POST` con `{ "action": "done", "company", "pages" }` segna ancora l’azienda, e un profilo il cui nome o titolo dice `ex-`, `former` o `previously` non viene inserito. L’estensione non chiama più `GET` né `done`.
 
 Gli header CORS ci sono solo su questa route, e solo se l’origine è `chrome-extension://` seguito dall’id dell’estensione.
 

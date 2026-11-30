@@ -1,31 +1,202 @@
 const DEFAULT_BASE = 'https://lnpush.vercel.app'
+const SESSION_MS = 30 * 60 * 1000
+const EXPIRE = 'lnpush-expire'
+const TICK = 'lnpush-tick'
+const NOTICE = 'lnpush-time-up'
+
+let tail = Promise.resolve()
+
+function enqueue(task) {
+  const run = tail.then(task, task)
+  tail = run.then(
+    () => {},
+    () => {},
+  )
+  return run
+}
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message.type !== 'string') return undefined
-  if (message.type === 'companies') {
-    void listCompanies().then(sendResponse)
+  if (message.type === 'start') {
+    void enqueue(startSession).then(sendResponse)
+    return true
+  }
+  if (message.type === 'stop') {
+    void enqueue(stopSession).then(sendResponse)
     return true
   }
   if (message.type === 'save') {
     void saveProfiles(message.company, message.profiles).then(sendResponse)
     return true
   }
-  if (message.type === 'done') {
-    void markDone(message).then(sendResponse)
-    return true
-  }
   return undefined
 })
 
-async function listCompanies() {
-  const result = await api('GET')
-  if (!result.ok) return result
-  const companies = Array.isArray(result.data.companies) ? result.data.companies : []
-  return { ok: true, companies }
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === EXPIRE) void enqueue(expireSession)
+  if (alarm.name === TICK) void enqueue(tick)
+})
+
+chrome.notifications.onClicked.addListener((id) => {
+  if (id !== NOTICE) return
+  void enqueue(startSession)
+})
+
+chrome.notifications.onButtonClicked.addListener((id) => {
+  if (id !== NOTICE) return
+  void enqueue(startSession)
+})
+
+chrome.runtime.onInstalled.addListener(() => {
+  void enqueue(async () => {
+    await chrome.storage.local.remove(['companyId', 'companyName', 'pages', 'autoSave'])
+    await syncSession()
+  })
+})
+
+void enqueue(syncSession)
+
+async function startSession() {
+  const until = Date.now() + SESSION_MS
+  await chrome.storage.local.set({ sessionUntil: until })
+  await chrome.notifications.clear(NOTICE)
+  await arm(until)
+  return { ok: true, until }
+}
+
+async function stopSession() {
+  await chrome.storage.local.remove('sessionUntil')
+  await chrome.notifications.clear(NOTICE)
+  await disarm()
+  return { ok: true }
+}
+
+async function syncSession() {
+  const until = await readUntil()
+  if (until == null) {
+    await disarm()
+    return
+  }
+  if (until <= Date.now()) {
+    await expireSession()
+    return
+  }
+  await arm(until)
+}
+
+async function expireSession() {
+  const until = await readUntil()
+  if (until == null) {
+    await chrome.action.setBadgeText({ text: '' })
+    return
+  }
+  if (until - Date.now() > 2000) {
+    await arm(until)
+    return
+  }
+  await chrome.storage.local.remove('sessionUntil')
+  await disarm()
+  await showNotification()
+  await showBanner()
+}
+
+async function tick() {
+  const until = await readUntil()
+  if (until == null || until <= Date.now()) return
+  await updateBadge(until)
+  await scheduleTick(until)
+}
+
+async function arm(until) {
+  await ensureColors()
+  await chrome.alarms.create(EXPIRE, { when: until })
+  await scheduleTick(until)
+  await updateBadge(until)
+}
+
+async function scheduleTick(until) {
+  const remaining = until - Date.now()
+  if (remaining <= 0) {
+    await chrome.alarms.clear(TICK)
+    return
+  }
+  const intoMinute = remaining % 60000
+  const delay = intoMinute === 0 ? 60000 : intoMinute
+  if (Date.now() + delay >= until) {
+    await chrome.alarms.clear(TICK)
+    return
+  }
+  await chrome.alarms.create(TICK, { when: Date.now() + delay })
+}
+
+async function disarm() {
+  await chrome.alarms.clear(EXPIRE)
+  await chrome.alarms.clear(TICK)
+  await chrome.action.setBadgeText({ text: '' })
+  await chrome.action.setTitle({ title: 'lnpush collect' })
+}
+
+async function updateBadge(until) {
+  const remaining = until - Date.now()
+  if (remaining <= 0) {
+    await chrome.action.setBadgeText({ text: '' })
+    await chrome.action.setTitle({ title: 'lnpush collect' })
+    return
+  }
+  const minutes = Math.ceil(remaining / 60000)
+  await chrome.action.setBadgeText({ text: String(minutes) })
+  await chrome.action.setTitle({ title: `lnpush · ${minutes} min` })
+}
+
+async function ensureColors() {
+  await chrome.action.setBadgeBackgroundColor({ color: '#111111' })
+  try {
+    await chrome.action.setBadgeTextColor({ color: '#ffffff' })
+  } catch {
+    // Badge text color is unavailable.
+  }
+}
+
+async function showNotification() {
+  try {
+    await chrome.notifications.create(NOTICE, {
+      type: 'basic',
+      iconUrl: 'icon128.png',
+      title: 'lnpush',
+      message: "Time's up. Click to restart the 30-min countdown.",
+      buttons: [{ title: 'Restart 30 min' }],
+      requireInteraction: true,
+    })
+  } catch {
+    // The notification is a hint. The Google banner still restarts the timer.
+  }
+}
+
+async function showBanner() {
+  let tabs = []
+  try {
+    tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
+  } catch {
+    return
+  }
+  const tab = tabs[0]
+  if (!tab?.id || typeof tab.url !== 'string' || !tab.url.startsWith('https://www.google.com/search')) return
+  try {
+    await chrome.tabs.sendMessage(tab.id, { type: 'expired' })
+  } catch {
+    // That results tab was opened before this extension loaded.
+  }
+}
+
+async function readUntil() {
+  const stored = await chrome.storage.local.get('sessionUntil')
+  return typeof stored.sessionUntil === 'number' ? stored.sessionUntil : null
 }
 
 async function saveProfiles(company, profiles) {
-  if (typeof company !== 'string' || !company.trim()) return { ok: false, error: 'Pick a company first.' }
+  const until = await readUntil()
+  if (until == null || until <= Date.now()) return { ok: false, stopped: true }
+  if (typeof company !== 'string' || !company.trim()) return { ok: false, error: 'Missing company.' }
   if (!Array.isArray(profiles) || profiles.length === 0) return { ok: false, error: 'No profiles to save.' }
   const result = await api('POST', { company: company.trim(), profiles: profiles.slice(0, 100) })
   if (!result.ok) return result
@@ -34,33 +205,6 @@ async function saveProfiles(company, profiles) {
     added: numberOrZero(result.data.added),
     duplicates: numberOrZero(result.data.duplicates),
   }
-}
-
-async function markDone(message) {
-  const company = typeof message.company === 'string' ? message.company.trim() : ''
-  const companyId = typeof message.companyId === 'string' ? message.companyId : ''
-  const pages = message.pages
-  if (!company && !companyId) return { ok: false, error: 'Pick a company first.' }
-  const result = await api('POST', { action: 'done', company, companyId, pages })
-  if (!result.ok) return result
-  const next = result.data.next && typeof result.data.next === 'object' ? result.data.next : null
-  if (next?.id && next?.name) {
-    await chrome.storage.local.set({ companyId: next.id, companyName: next.name })
-  }
-  const urls = Array.isArray(next?.urls) ? next.urls.filter((url) => typeof url === 'string') : []
-  if (urls.length === 0) return { ok: true, next: next ? { id: next.id, name: next.name } : null, opened: false }
-  try {
-    // Server order is highest page first, matching /collect. The first tab is the active one, so page 1 goes first.
-    await chrome.windows.create({ url: [...urls].reverse(), focused: true })
-  } catch {
-    return {
-      ok: true,
-      next: { id: next.id, name: next.name },
-      opened: false,
-      error: 'Marked done, but Chrome did not open the next search.',
-    }
-  }
-  return { ok: true, next: { id: next.id, name: next.name }, opened: true }
 }
 
 async function api(method, body) {

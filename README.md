@@ -97,15 +97,15 @@ Apri `http://localhost:3000`.
 
 ## Estensione Chrome
 
-Sulla pagina dei risultati Google, un clic salva i profili LinkedIn nei contatti dell’azienda. La query è quella di `/collect`: `site:linkedin.com/in "Azienda"`. Il nome tra virgolette è l’azienda. Se non c’è, si sceglie dalla coda `pending` nel popup.
+Nel popup, **Start 30 min** avvia mezz’ora di salvataggio automatico. Il tempo restante resta nel popup e i minuti restano sull’icona. **Stop** chiude prima. Allo scadere compare una notifica e, sulla scheda Google aperta, una riga: un clic fa ripartire i 30 minuti.
+
+La query è quella di `/collect`: `site:linkedin.com/in "Azienda"`. Senza `site:linkedin.com/in`, o senza un nome tra virgolette, non salva nulla. Non chiede conferma. I doppioni li ignora il server.
 
 1. Su Vercel aggiungi `EXTENSION_API_KEY` (solo server, mai nel codice). In locale mettila in `.env.local`.
 2. Apri `chrome://extensions`.
 3. Attiva **Developer mode**.
 4. **Load unpacked** e scegli la cartella `extension` di questo repository.
 5. Apri **Options** dell’estensione. Incolla la chiave e l’indirizzo (`https://lnpush.vercel.app` oppure `http://localhost:3000`).
-6. Ricarica la pagina dei risultati se era già aperta. Compare il badge **N profiles found – Save**.
-
-Nel popup, **Mark company done & open next** segna l’azienda e apre le pagine Google della successiva in coda.
+6. Nel popup premi **Start 30 min**, poi apri i risultati Google. Se la pagina era già aperta, ricarica l’estensione da `chrome://extensions` e ricarica la scheda.
 
 L’estensione parla solo con `/api/collect/extension`. Quella route accetta l’origine `chrome-extension://…` e nessun altro sito. Se l’API non è `lnpush.vercel.app` né `localhost:3000`, aggiungi l’origine in `host_permissions` dentro `extension/manifest.json` e ricarica l’estensione.

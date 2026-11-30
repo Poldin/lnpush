@@ -1,29 +1,20 @@
 // URL normalization matches linkedInProfileFromHref in lib/googlePaste.ts.
 // tests/extensionParity.test.js locks the two together.
 
-const FORMER = /\bex[-–—]|\bformer\b|\bpreviously\b/i
-const PROFILE_LIMIT = 100
-
 export function companyFromGoogleQuery(query) {
   const match = /"([^"]+)"/.exec(String(query ?? ''))
   const name = cleanText(match?.[1] ?? '')
   return name || null
 }
 
-export function keepProfile(company, title, snippet) {
-  const name = cleanText(company)
-  if (!name) return false
-  const text = cleanText(`${title ?? ''}\n${snippet ?? ''}`)
-  if (!text || FORMER.test(text)) return false
-  return mentionsCompany(text, name)
+export function isLinkedInPeopleQuery(query) {
+  return /site:\s*linkedin\.com\/in(?=$|[/?\s"'])/i.test(String(query ?? ''))
 }
 
-export function collectProfiles(hits, company) {
+export function collectProfiles(hits) {
   const profiles = new Map()
   for (const hit of hits ?? []) {
     const title = typeof hit?.title === 'string' ? hit.title : ''
-    const snippet = typeof hit?.snippet === 'string' ? hit.snippet : ''
-    if (!keepProfile(company, title, snippet)) continue
     const url = normalizeProfileHref(typeof hit?.href === 'string' ? hit.href : '')
     if (!url) continue
     const parsed = parseResultTitle(title)
@@ -35,16 +26,7 @@ export function collectProfiles(hits, company) {
     if (!existing.name && parsed.fullName) existing.name = parsed.fullName
     if (!existing.title && parsed.headline) existing.title = parsed.headline
   }
-  return [...profiles.values()].slice(0, PROFILE_LIMIT)
-}
-
-export function foundLabel(count) {
-  return count === 1 ? '1 profile found –' : `${count} profiles found –`
-}
-
-export function savedLabel(added, duplicates) {
-  const dup = duplicates === 1 ? '1 duplicate' : `${duplicates} duplicates`
-  return `Saved ${added} new, ${dup}`
+  return [...profiles.values()]
 }
 
 export function parseResultTitle(title) {
@@ -64,11 +46,6 @@ export function normalizeProfileHref(rawHref) {
   const unwrapped = unwrapGoogleRedirect(href)
   if (!unwrapped) return null
   return profileUrlFromAbsolute(unwrapped)
-}
-
-function mentionsCompany(text, company) {
-  const escaped = company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(text)
 }
 
 function cleanText(value) {
