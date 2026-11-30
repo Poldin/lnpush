@@ -25,6 +25,8 @@ import {
   type QueueProgress,
 } from '../lib/collectQueue'
 import type { SavedProfile } from '../lib/collectContacts'
+import { cleanText } from '../lib/collector'
+import { createBrowserSupabase } from '../lib/supabase/browser'
 
 const OPENED_KEY = 'lnpush.collect.opened.v1'
 
@@ -77,6 +79,8 @@ export function CollectApp({
   const activeRef = useRef<QueueCompany | null>(null)
   const busyRef = useRef(false)
   const finishRef = useRef<() => void>(() => {})
+  const [activeNameDraft, setActiveNameDraft] = useState('')
+  const activeNameDraftRef = useRef('')
 
   const active = companies.find((company) => company.id === activeId) ?? null
   const visible = companies.filter((company) => company.status === filter)
@@ -129,6 +133,46 @@ export function CollectApp({
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('blur', onBlur)
       document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
+
+  useEffect(() => {
+    const next = active?.name ?? ''
+    setActiveNameDraft(next)
+    activeNameDraftRef.current = next
+  }, [active?.id, active?.name])
+
+  useEffect(() => {
+    function bumpCompanyProfileCount(company: string, delta: number) {
+      const key = companyNameKey(company)
+      if (!key) return
+      setCompanies((current) =>
+        current.map((item) =>
+          companyNameKey(item.name) === key ? { ...item, profiles: Math.max(0, item.profiles + delta) } : item,
+        ),
+      )
+    }
+
+    const supabase = createBrowserSupabase()
+    const channel = supabase
+      .channel('collect-contacts')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'contacts' }, (payload) => {
+        const row = payload.new as { company?: string | null; active?: boolean | null }
+        if (row.active === false) return
+        const company = cleanText(row.company ?? '')
+        if (!company) return
+        bumpCompanyProfileCount(company, 1)
+      })
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'contacts' }, (payload) => {
+        const row = payload.old as { company?: string | null; active?: boolean | null }
+        if (row.active === false) return
+        const company = cleanText(row.company ?? '')
+        if (!company) return
+        bumpCompanyProfileCount(company, -1)
+      })
+      .subscribe()
+    return () => {
+      void supabase.removeChannel(channel)
     }
   }, [])
 
@@ -223,6 +267,35 @@ export function CollectApp({
     }
   }
 
+  async function saveActiveName() {
+    if (!active) return
+    const trimmed = cleanText(activeNameDraftRef.current)
+    if (!trimmed) {
+      setActiveNameDraft(active.name)
+      activeNameDraftRef.current = active.name
+      return
+    }
+    if (companyNameKey(trimmed) === companyNameKey(active.name)) {
+      setActiveNameDraft(active.name)
+      activeNameDraftRef.current = active.name
+      return
+    }
+    setBusy(true)
+    setQueueMessage('')
+    try {
+      const data = await postQueue({ action: 'rename', id: active.id, name: trimmed })
+      applyQueue(data)
+      setActiveNameDraft(trimmed)
+      activeNameDraftRef.current = trimmed
+    } catch (error) {
+      setActiveNameDraft(active.name)
+      activeNameDraftRef.current = active.name
+      setQueueMessage(error instanceof Error ? error.message : 'Could not rename the company.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function reopen(id: string) {
     setBusy(true)
     setQueueMessage('')
@@ -297,11 +370,6 @@ export function CollectApp({
       setPasteMessage(pasteFeedback(added, skipped, data.empty === true))
       setSaved(data.profiles ?? [])
       setSavedCompanyId(companyId)
-      if (added > 0) {
-        setCompanies((current) =>
-          current.map((company) => (company.id === companyId ? { ...company, profiles: company.profiles + added } : company)),
-        )
-      }
     } catch {
       setPasteMessage('Could not save profiles.')
     } finally {
@@ -325,13 +393,6 @@ export function CollectApp({
         return
       }
       setSaved((current) => current.filter((profile) => profile.id !== id))
-      if (companyId) {
-        setCompanies((current) =>
-          current.map((company) =>
-            company.id === companyId ? { ...company, profiles: Math.max(0, company.profiles - 1) } : company,
-          ),
-        )
-      }
     } catch {
       setPasteMessage('Could not remove the contact.')
     } finally {
@@ -360,7 +421,8 @@ export function CollectApp({
     openSearch(active.id, `custom:${keyword.trim().toLocaleLowerCase('en')}`, customQuery)
   }
 
-  const customQuery = active ? companyGoogleQuery(active.name, keyword) : ''
+  const searchCompanyName = active ? cleanText(activeNameDraft) || active.name : ''
+  const customQuery = active ? companyGoogleQuery(searchCompanyName, keyword) : ''
   const customKey = active ? `${active.id}:custom:${keyword.trim().toLocaleLowerCase('en')}` : ''
 
   function focusPasteIfIdle() {
@@ -472,7 +534,24 @@ export function CollectApp({
             {active ? (
               <>
                 <p className="kicker">Active company</p>
-                <h2 className="collect-active-name">{active.name}</h2>
+                <input
+                  id="collect-active-name"
+                  className="collect-active-name collect-active-name-input"
+                  aria-label="Company name"
+                  value={activeNameDraft}
+                  onChange={(event) => {
+                    const next = event.target.value
+                    setActiveNameDraft(next)
+                    activeNameDraftRef.current = next
+                  }}
+                  onBlur={() => void saveActiveName()}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur()
+                  }}
+                  disabled={busy}
+                  autoComplete="organization"
+                  spellCheck
+                />
                 <p className="collect-note">
                   {active.profiles} {active.profiles === 1 ? 'profile' : 'profiles'} collected
                   {active.status === 'done' ? ' · done' : ''}
@@ -536,7 +615,7 @@ export function CollectApp({
                 </div>
                 <div className="collect-search-row">
                   {SEARCH_PRESETS.map((preset) => {
-                    const query = companyGoogleQuery(active.name, preset.keywords)
+                    const query = companyGoogleQuery(searchCompanyName, preset.keywords)
                     const key = `${active.id}:${preset.id}`
                     const marked = opened.has(key)
                     const pageLabel = pages === 1 ? '1 page' : `${pages} pages`
@@ -588,7 +667,7 @@ export function CollectApp({
                     {popupBlockedMessage()}
                   </p>
                 ) : null}
-                <label htmlFor="paste-zone">Paste Google results for {active.name}</label>
+                <label htmlFor="paste-zone">Paste Google results for {searchCompanyName}</label>
                 <p className="collect-hint">{PASTE_KEYBOARD_HINT}</p>
                 <textarea
                   id="paste-zone"
@@ -676,4 +755,8 @@ function writeOpened(opened: Set<string>) {
   } catch {
     // The marks are only a session aid. The queue itself is in the database.
   }
+}
+
+function companyNameKey(name: string): string {
+  return cleanText(name).toLocaleLowerCase('en')
 }

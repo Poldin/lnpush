@@ -205,6 +205,38 @@ export async function reopenCompany(supabase: SupabaseClient, id: string): Promi
   }
 }
 
+export async function renameCompany(supabase: SupabaseClient, id: string, name: string): Promise<QueueResult> {
+  const cleaned = cleanText(name)
+  if (!cleaned) return { ok: false, error: 'Company name is required.', status: 400 }
+  if (cleaned.length > 200) return { ok: false, error: 'Company name is too long.', status: 400 }
+  try {
+    const existing = await requireCompany(supabase, id)
+    if (!existing) return { ok: false, error: 'Company not found.', status: 404 }
+    const { data: current, error: readError } = await supabase
+      .from('collector_companies')
+      .select('name')
+      .eq('id', id)
+      .maybeSingle()
+    if (readError) throw new Error(explainDbError(readError))
+    const oldName = cleanText(current?.name ?? '')
+    if (oldName.toLocaleLowerCase('en') === cleaned.toLocaleLowerCase('en')) {
+      return snapshot(supabase, 0, 0)
+    }
+    const { error } = await supabase.from('collector_companies').update({ name: cleaned }).eq('id', id)
+    if (error?.code === '23505') {
+      return { ok: false, error: 'A company with that name is already in the queue.', status: 409 }
+    }
+    if (error) return { ok: false, error: explainDbError(error), status: 500 }
+    if (oldName) {
+      const { error: contactError } = await supabase.from('contacts').update({ company: cleaned }).ilike('company', oldName)
+      if (contactError) return { ok: false, error: explainDbError(contactError), status: 500 }
+    }
+    return snapshot(supabase, 0, 0)
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Could not rename the company.', status: 500 }
+  }
+}
+
 async function loadContactUrls(supabase: SupabaseClient): Promise<Set<string>> {
   const rows = await pageAll<{ linkedin_url: string | null }>(async (from, to) =>
     supabase.from('contacts').select('linkedin_url').not('linkedin_url', 'is', null).range(from, to),

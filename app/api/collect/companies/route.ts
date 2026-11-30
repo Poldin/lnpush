@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server'
 
-import { addCompany, deleteCompany, importCompanies, loadCollectorQueue, markCompanyDone, reopenCompany } from '../../../../lib/collectCompanies'
+import {
+  addCompany,
+  deleteCompany,
+  importCompanies,
+  loadCollectorQueue,
+  markCompanyDone,
+  reopenCompany,
+  renameCompany,
+} from '../../../../lib/collectCompanies'
 import { requireTeamMember } from '../member'
 
 export const dynamic = 'force-dynamic'
@@ -30,8 +38,15 @@ export async function POST(request: Request) {
   }
   const record = body as Record<string, unknown>
   const action = record.action
-  if (action !== 'import' && action !== 'add' && action !== 'delete' && action !== 'reopen' && action !== 'done') {
-    return NextResponse.json({ error: 'action must be import, add, delete, reopen, or done.' }, { status: 400 })
+  if (
+    action !== 'import' &&
+    action !== 'add' &&
+    action !== 'delete' &&
+    action !== 'reopen' &&
+    action !== 'done' &&
+    action !== 'rename'
+  ) {
+    return NextResponse.json({ error: 'action must be import, add, delete, reopen, done, or rename.' }, { status: 400 })
   }
 
   const result =
@@ -39,7 +54,9 @@ export async function POST(request: Request) {
       ? await importFromBody(member.supabase, record)
       : action === 'add'
         ? await addFromBody(member.supabase, record)
-        : await idAction(member.supabase, action, record)
+        : action === 'rename'
+          ? await renameFromBody(member.supabase, record)
+          : await idAction(member.supabase, action, record)
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
   return NextResponse.json({
     ok: true,
@@ -59,6 +76,14 @@ async function importFromBody(supabase: Parameters<typeof importCompanies>[0], r
 async function addFromBody(supabase: Parameters<typeof addCompany>[0], record: Record<string, unknown>) {
   if (typeof record.name !== 'string') return { ok: false as const, error: 'name must be a string.', status: 400 }
   return addCompany(supabase, record.name)
+}
+
+async function renameFromBody(supabase: Parameters<typeof renameCompany>[0], record: Record<string, unknown>) {
+  if (typeof record.id !== 'string' || !UUID.test(record.id)) {
+    return { ok: false as const, error: 'id must be a uuid.', status: 400 }
+  }
+  if (typeof record.name !== 'string') return { ok: false as const, error: 'name must be a string.', status: 400 }
+  return renameCompany(supabase, record.id, record.name)
 }
 
 async function idAction(
